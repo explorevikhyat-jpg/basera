@@ -17,6 +17,14 @@ The Vercel API uses Neon Postgres. Add `DATABASE_URL` to the Vercel project envi
 
 The roommate directory, mutual requests, contact-number sharing, service request records, and existing listing data use this database. Requests and profiles are tied to the authenticated Supabase user ID.
 
+## Demo sample data
+
+The frontend now includes 100 generated sample listings (60 Bengaluru, 25 Delhi NCR, 15 Pune) and 24 sample community posts, in addition to the original sample content. Listing cards show 25 results per page. Generated records are explicitly labelled as fictional and unverified; they have no photos, real contact details, or real reviews. The 60 Bengaluru records span the city's expanded locality filter.
+
+The sample data is available locally without a database. To also insert the listings and community posts into the Vercel API's Neon database, configure `DATABASE_URL` in your local PowerShell session with the Neon connection string, then run `npm run seed:demo` from the repository root. The script is idempotent and does not overwrite rows with the same sample IDs. Keep the connection string private. If no Neon database is configured yet, ask the project owner for the database connection details and access; do not paste the connection string into chat or commit it.
+
+Roommate profiles and contact/service requests are deliberately not fabricated: those flows use account identities, email notifications, and private contact details. Seed them only with consented demo accounts if they are needed for a presentation.
+
 ## Frontend and API on different hosts
 
 The frontend defaults to requesting `/api` from its own host. That works when Vercel hosts both the static files and the functions. A Render static site does not run this repository's Vercel functions, so point it to the separate API host:

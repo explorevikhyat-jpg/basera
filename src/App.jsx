@@ -12,6 +12,7 @@ import BaseraThemeStyles from "./BaseraThemeStyles.jsx";
 import FeaturedListingBadge from "./FeaturedListingBadge.jsx";
 import { AC_VALUES, AC_FILTER_OPTIONS, normalizeAc, matchesAcFilter } from "./filters.mjs";
 import { ROLES, CATEGORIES, normalizeRole, normalizePersona, roleLabel, personaLabel, describeAccount, navIdsForRole } from "./accounts.mjs";
+import { DEMO_POSTS, DEMO_PROPERTIES } from "./demo-data.mjs";
 
 const API_BASE = typeof window !== "undefined" && window.BASERA_API_URL
   ? window.BASERA_API_URL
@@ -57,7 +58,12 @@ const baseraDb = {
     this.set(k, JSON.stringify(v));
   },
   loadProperties(seed) {
-    return this.loadJson("data:properties", null) ?? seed;
+    const saved = this.loadJson("data:properties", null);
+    if (!Array.isArray(saved)) return seed;
+    // Merge in newly added sample records without discarding user-created or edited listings.
+    const byId = new Map(seed.map((listing) => [String(listing.id), listing]));
+    saved.forEach((listing) => byId.set(String(listing.id), listing));
+    return [...byId.values()];
   },
   saveProperties(list) {
     this.saveJson("data:properties", list);
@@ -152,6 +158,7 @@ const SUBSCRIPTION_PLANS = {
     { id: "owner-annual", name: "Owner Annual", price: 4499, recurring: false, blurb: "List unlimited properties for a year." },
   ],
 };
+const LISTINGS_PER_PAGE = 25;
 
 const CITY_CENTER = {
   "Delhi NCR": { lat: 28.6139, lng: 77.209 },
@@ -179,7 +186,7 @@ function formatAreaSqft(value) {
 
 const CITIES = {
   "Delhi NCR": { areas: ["Kamla Nagar", "Hudson Lane", "GTB Nagar", "Vijay Nagar", "Mukherjee Nagar"], live: true },
-  "Bengaluru": { areas: ["Koramangala", "HSR Layout", "Whitefield"], live: true },
+  "Bengaluru": { areas: ["Koramangala", "HSR Layout", "Whitefield", "Indiranagar", "BTM Layout", "Marathahalli", "Bellandur", "Electronic City", "JP Nagar", "Jayanagar", "Hebbal", "Yelahanka", "Brookefield", "Sarjapur Road", "Mahadevapura", "CV Raman Nagar", "Bannerghatta Road", "Rajajinagar"], live: true },
   "Pune": { areas: ["Kothrud", "Viman Nagar", "Hinjewadi"], live: true },
   "Hyderabad": { areas: [], live: false },
   "Mumbai": { areas: [], live: false },
@@ -210,6 +217,7 @@ const SEED_PROPERTIES = [
   { id: 12, ac: "Non-AC", city: "Pune", title: "Kothrud Girls Hostel", area: "Kothrud", rent: 8500, type: "3-sharing", gender: "Female", food: true, wifi: true, dist: 0.5, notes: "Quiet residential lane, warden on-site.", status: "verified", premium: false, reviews: [] },
   { id: 13, ac: "AC", city: "Pune", title: "Hinjewadi IT Park Flat", area: "Hinjewadi", rent: 16000, type: "2BHK flat", gender: "Any", food: false, wifi: true, dist: 2.0, notes: "Split flat near IT park, shuttle access nearby.", status: "verified", premium: false, reviews: [] },
   { id: 14, city: "Pune", title: "Viman Nagar Studio", area: "Viman Nagar", rent: 12500, type: "Single", gender: "Any", food: false, wifi: true, dist: 1.1, notes: "Compact studio, close to cafes and a co-working space.", status: "unverified", premium: false, reviews: [] },
+  ...DEMO_PROPERTIES,
 ];
 
 const PREMIUM_FEE = 999;
@@ -218,6 +226,7 @@ const SEED_POSTS = [
   { id: 1, author: "Ritika D.", tag: "Marketplace", text: "Selling a barely-used study lamp + bookshelf, moving out end of month. DM if interested.", date: "2h ago", likes: 4 },
   { id: 2, author: "Aman V.", tag: "Event", text: "Rooftop movie night at Green Terrace this Saturday, 8pm. Anyone on the belt is welcome!", date: "5h ago", likes: 11 },
   { id: 3, author: "Farhan K.", tag: "Help", text: "Wifi's been flaky near Hudson Lane main road since Monday — anyone else facing this or is it just my building?", date: "1d ago", likes: 6 },
+  ...DEMO_POSTS,
 ];
 
 // ---------- helpers ----------
@@ -802,6 +811,7 @@ export default function BaseraApp() {
   useEffect(() => { baseraDb.saveProperties(properties); }, [properties]); // listing records persist without image payloads
   useEffect(() => { if (currentUser?.id && !currentUser.demo) api("/properties").then(({ properties: remote }) => { if (remote?.length) setProperties((local) => { const byId = new Map(local.map((listing) => [String(listing.id), listing])); remote.forEach(({ photos, img, ...listing }) => byId.set(String(listing.id), listing)); return [...byId.values()]; }); }).catch(() => {}); }, [currentUser?.id, currentUser?.demo]);
   const [filters, setFilters] = useState({ area: "All", type: "All", gender: "Any", maxRent: 22000, verifiedOnly: false, wfhOnly: false, ac: "Any", query: "", savedOnly: false });
+  const [listingPage, setListingPage] = useState(1);
   const [selected, setSelected] = useState(null);
   const [subscriptionPromptOpen, setSubscriptionPromptOpen] = useState(false);
   const [listingAfterSubscription, setListingAfterSubscription] = useState(null);
@@ -960,6 +970,9 @@ export default function BaseraApp() {
         return (b.premium - a.premium) || ((avgRating(b.reviews) || 0) - (avgRating(a.reviews) || 0));
       });
   }, [properties, filters, selectedCity, persona, nearbyActive, userGeo, favorites]);
+  const listingPageCount = Math.max(1, Math.ceil(filteredProps.length / LISTINGS_PER_PAGE));
+  const pageProperties = filteredProps.slice((listingPage - 1) * LISTINGS_PER_PAGE, listingPage * LISTINGS_PER_PAGE);
+  useEffect(() => { setListingPage(1); }, [selectedCity, filters, persona]);
 
   const roomTypes = useMemo(() => ["All", ...new Set(SEED_PROPERTIES.map((p) => p.type))], []);
 
@@ -1259,6 +1272,12 @@ export default function BaseraApp() {
             <span className="text-xs font-mono" style={{ color: "var(--muted)" }}>{filteredProps.length} {filteredProps.length === 1 ? "space" : "spaces"} available in {selectedCity}</span>
           </div>
 
+          {filteredProps.length > LISTINGS_PER_PAGE && <div className="flex items-center justify-end gap-3 mb-3 text-xs font-mono">
+            <button type="button" disabled={listingPage <= 1} onClick={() => setListingPage((page) => Math.max(1, page - 1))} className="px-3 py-1.5 disabled:opacity-40" style={{ border: "1px solid color-mix(in srgb, var(--ink) 25%, transparent)" }}>Previous</button>
+            <span>Page {listingPage} of {listingPageCount} · {LISTINGS_PER_PAGE} per page</span>
+            <button type="button" disabled={listingPage >= listingPageCount} onClick={() => setListingPage((page) => Math.min(listingPageCount, page + 1))} className="px-3 py-1.5 disabled:opacity-40" style={{ border: "1px solid color-mix(in srgb, var(--ink) 25%, transparent)" }}>Next</button>
+          </div>}
+
           {filteredProps.length === 0 ? (
             <div className="text-center py-16" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 25%, transparent)" }}>
               <Search className="mx-auto mb-3" size={28} style={{ color: "var(--ink)", opacity: 0.4 }} />
@@ -1267,7 +1286,7 @@ export default function BaseraApp() {
             </div>
           ) : (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
-              {filteredProps.map((p, i) => {
+              {pageProperties.map((p, i) => {
                 const rating = avgRating(p.reviews);
                 return (
                   <Notice key={p.id} i={i} onClick={() => openListing(p)} aria-label={`${p.title}${p.premium ? ", Featured listing" : ""}, ₹${p.rent} per month. Open details`} className="text-left flex flex-col" style={p.premium ? { border: "2px solid var(--marigold)", boxShadow: "0 0 0 3px var(--hover-glow), 0 10px 18px -12px color-mix(in srgb, var(--ink) 35%, transparent)" } : undefined}>
