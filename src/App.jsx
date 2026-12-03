@@ -1181,8 +1181,8 @@ export default function BaseraApp() {
             <div className="flex items-center gap-2 px-2 py-1" style={{ border: "1px solid rgba(237,227,207,0.3)" }}>
               <Globe size={14} style={{ color: "var(--marigold)" }} />
               <select value={selectedCity} onChange={(e) => setSelectedCity(e.target.value)} className="hero-select text-xs font-mono py-1" style={{ color: "var(--panel-text)", border: "none" }}>
-                <optgroup label="Live now">{Object.entries(CITIES).filter(([, v]) => v.live).map(([name]) => <option key={name} value={name} style={{ color: "black" }}>{name}</option>)}</optgroup>
-                <optgroup label="Coming soon">{Object.entries(CITIES).filter(([, v]) => !v.live).map(([name]) => <option key={name} value={name} disabled style={{ color: "black" }}>{name} — soon</option>)}</optgroup>
+                <optgroup label="Live now">{Object.entries(CITIES).filter(([, v]) => v.live).map(([name]) => <option key={name} value={name}>{name}</option>)}</optgroup>
+                <optgroup label="Coming soon">{Object.entries(CITIES).filter(([, v]) => !v.live).map(([name]) => <option key={name} value={name} disabled>{name} — soon</option>)}</optgroup>
               </select>
             </div>
             <div className="flex items-center gap-2 text-[11px] font-mono font-bold uppercase tracking-wide" aria-label="Your account type">

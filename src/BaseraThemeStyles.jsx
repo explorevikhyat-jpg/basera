@@ -28,11 +28,16 @@ export default function BaseraThemeStyles() {
         .font-mono { font-family: 'Space Mono', monospace; }
         button { cursor: pointer; }
         input[type=range] { accent-color: var(--marigold); }
-        select { background-color: transparent; appearance: none; -webkit-appearance: none; -moz-appearance: none;
+        select { color: var(--ink); color-scheme: light; background-color: transparent; appearance: none; -webkit-appearance: none; -moz-appearance: none;
           background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%231E2A38'/%3E%3C/svg%3E");
           background-repeat: no-repeat; background-position: right 2px center; padding-right: 18px; }
+        .basera-app[data-theme='dark'] select { color-scheme: dark; }
         select.hero-select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23EDE3CF'/%3E%3C/svg%3E"); }
-        select option, select optgroup { color: #1E2A38; }
+        select option, select optgroup { color: var(--ink); background-color: var(--paper); }
+        select option:checked { color: #1E2A38; background-color: #E9A23B; }
+        select option:hover { color: #1E2A38; background-color: #F5D7A3; }
+        .basera-app[data-theme='dark'] select option:checked,
+        .basera-app[data-theme='dark'] select option:hover { color: #141A22; background-color: #F0B255; }
         @keyframes spin { to { transform: rotate(360deg); } }
         .spin { animation: spin 1s linear infinite; }
         *:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
