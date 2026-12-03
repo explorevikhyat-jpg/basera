@@ -1,8 +1,9 @@
 # Basera — deployable build
 
-Basera includes a React prototype and a small Node.js API. The browser UI can
-still be served statically, while accounts, OTP verification, subscriptions,
-listings and community posts use the API.
+Basera includes a React application and a Node.js API. Production email
+sign-in uses Supabase Auth magic links. The Vercel API uses Neon Postgres for
+roommate profiles and requests, service requests, listings, and account data.
+Service and roommate notification emails are sent with Resend when configured.
 
 ## Run the backend locally
 
@@ -27,15 +28,31 @@ they chose for their owner account.
 
 The frontend uses `http://localhost:3001/api` locally. On a deployed domain it
 uses that domain's `/api` path by default; if the API is hosted separately, set
-`window.BASERA_API_URL` before `bundle.js` loads.
-Vercel serves the frontend from `dist` and routes `/api/*` to
-`api/[...path].mjs`. In the Vercel dashboard, install a Neon Postgres
-integration and add `DATABASE_URL`, `SESSION_SECRET`,
-`TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_VERIFY_SERVICE_SID` to
-the project's Environment Variables, then redeploy. The API creates its tables
-on first request. Never enable local demo mode in a public deployment. The
-standalone `backend/server.mjs` remains available for local Node hosting and
-uses its JSON file store.
+`window.BASERA_API_URL` before `bundle.js` loads. Vercel serves the frontend
+from `dist` and routes `/api/*` to `api/[...path].mjs`.
+
+For a Vercel deployment, configure these environment variables in Preview and
+Production as needed, then redeploy:
+
+- `SUPABASE_URL` and `SUPABASE_ANON_KEY` for browser-side Supabase Auth. Use
+  the public anon/publishable key, never a service-role key.
+- `DATABASE_URL` for Neon Postgres. Use a pooled connection string for
+  serverless traffic.
+- `SESSION_SECRET`, a random value of at least 32 characters, for API sessions.
+- `RESEND_API_KEY` and `BASERA_EMAIL_FROM` for outgoing service and roommate
+  notifications. The sender domain must be verified with Resend.
+- `BASERA_SITE_URL` for canonical links in service emails.
+- `BASERA_MAINTENANCE_EMAIL`, `BASERA_MOVERS_EMAIL`,
+  `BASERA_FURNITURE_EMAIL`, `BASERA_INSURANCE_EMAIL`,
+  `BASERA_COMMUNITY_EMAIL`, and `BASERA_COWORKING_EMAIL` for the service-team
+  inboxes. Each can contain one address or a comma-separated list.
+
+The API creates its tables on the first request. Configure Supabase Email
+sign-in and the production Site URL and Redirect URLs in Supabase; see
+`SUPABASE_AUTH_SETUP.md` and `manual.md`. Missing email settings leave requests
+stored in the database but disable notification delivery. Never enable local
+demo mode in a public deployment. The standalone `backend/server.mjs` remains
+available for local Node hosting and uses its JSON file store.
 The existing demo payment modal does not process real payments; connect a
 payment provider and verify its server-side webhook before treating a plan as
 paid. For production, use a managed database, HTTPS, restricted CORS, provider
