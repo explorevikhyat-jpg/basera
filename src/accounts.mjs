@@ -40,7 +40,7 @@ export function checkLoginMatch(account, role, persona) {
 
 /** Which sections each role can see. Everything else in the app is gated by these. */
 export const NAV_BY_ROLE = {
-  customer: ["properties", "roommates", "living", "partners"],
+  customer: ["properties", "roommates", "living"],
   lister: ["properties", "list"],
 };
 export const navIdsForRole = (role) => NAV_BY_ROLE[normalizeRole(role)];

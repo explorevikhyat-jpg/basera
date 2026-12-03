@@ -35,11 +35,11 @@ test("legacy account without persona logs in as student", () => {
   assert.equal(checkLoginMatch({ role: "customer" }, "customer", "professional").ok, false);
 });
 test("navigation is role-specific", () => {
-  assert.deepEqual(navIdsForRole("customer"), ["properties", "roommates", "living", "partners"]);
+  assert.deepEqual(navIdsForRole("customer"), ["properties", "roommates", "living"]);
   assert.deepEqual(navIdsForRole("lister"), ["properties", "list"]);
   assert.equal(canAccess("lister", "roommates"), false);
   assert.equal(canAccess("customer", "list"), false);
-  assert.equal(canAccess("customer", "partners"), true);
+  assert.equal(canAccess("customer", "partners"), false);
 });
 test("owner's default listing audience follows their category", () => {
   assert.equal(audienceForPersona("student"), "students");
