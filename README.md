@@ -3,7 +3,7 @@
 Basera includes a React application and a Node.js API. Production email
 sign-in uses Supabase Auth magic links. The Vercel API uses Neon Postgres for
 roommate profiles and requests, service requests, listings, and account data.
-Service and roommate notification emails are sent with Resend when configured.
+Contact and roommate notification emails are sent through n8n.
 
 ## Run the backend locally
 
@@ -27,9 +27,12 @@ Working professionals, or both on every listing, regardless of the category
 they chose for their owner account.
 
 The frontend uses `http://localhost:3001/api` locally. On a deployed domain it
-uses that domain's `/api` path by default; if the API is hosted separately, set
-`window.BASERA_API_URL` before `bundle.js` loads. Vercel serves the frontend
-from `dist` and routes `/api/*` to `api/[...path].mjs`.
+uses that domain's `/api` path by default. If the static frontend and API are
+hosted separately, set the frontend build environment variable
+`BASERA_API_URL` to the full API base URL, including `/api` (for example,
+`https://basera-api.example.com/api`). The build writes this public URL into
+`dist/index.html`. Vercel serves the frontend from `dist` and routes `/api/*`
+to `api/[...path].mjs`; a Render static site can use that Vercel API URL.
 
 For a Vercel deployment, configure these environment variables in Preview and
 Production as needed, then redeploy:
@@ -38,19 +41,19 @@ Production as needed, then redeploy:
   the public anon/publishable key, never a service-role key.
 - `DATABASE_URL` for Neon Postgres. Use a pooled connection string for
   serverless traffic.
+- `BASERA_API_URL` only when the frontend is built for a separate API host;
+  set it on the frontend build environment. The API also uses it to build
+  service-team status links when its public URL differs from the incoming host.
 - `SESSION_SECRET`, a random value of at least 32 characters, only if enabling
   the legacy Twilio phone-code API. Supabase magic-link sign-in does not need it.
-- `RESEND_API_KEY` and `BASERA_EMAIL_FROM` for outgoing service and roommate
-  notifications. The sender domain must be verified with Resend.
-- `BASERA_SITE_URL` for canonical links in service emails.
-- `BASERA_MAINTENANCE_EMAIL`, `BASERA_MOVERS_EMAIL`,
-  `BASERA_FURNITURE_EMAIL`, `BASERA_INSURANCE_EMAIL`,
-  `BASERA_COMMUNITY_EMAIL`, and `BASERA_COWORKING_EMAIL` for the service-team
-  inboxes. Each can contain one address or a comma-separated list.
+- `BASERA_N8N_WEBHOOK_URL` and `BASERA_N8N_WEBHOOK_SECRET` to send contact and
+  roommate email notifications through an authenticated n8n webhook. The Neon
+  API still validates users and writes the real profiles, requests, and status
+  changes.
 
 The API creates its tables on the first request. Configure Supabase Email
 sign-in and the production Site URL and Redirect URLs in Supabase; see
-`SUPABASE_AUTH_SETUP.md` and `manual.md`. Missing email settings leave requests
+`SUPABASE_AUTH_SETUP.md` and `manual.md`. Missing n8n settings leave requests
 stored in the database but disable notification delivery. Never enable local
 demo mode in a public deployment. The standalone `backend/server.mjs` remains
 available for local Node hosting and uses its JSON file store.

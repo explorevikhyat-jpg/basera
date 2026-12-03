@@ -2,7 +2,6 @@ import { randomUUID, randomBytes, createHash, createHmac, timingSafeEqual } from
 import { neon } from '@neondatabase/serverless';
 import { ensureBaseraSchema } from './neon-schema.mjs';
 import { getSupabaseAccount } from './supabase-auth.mjs';
-import { sendBaseraEmail, serviceInbox } from './resend-email.mjs';
 
 const OTP_TTL_MS = 5 * 60_000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60_000;
@@ -74,6 +73,20 @@ async function currentAccount(req, sql) {
 
 function publicAccount(account) {
   return { phone: account.phone, name: account.name, role: account.role, persona: account.persona, subscriptionActive: account.subscription_active, plan: account.plan };
+}
+
+async function sendBaseraN8nEvent(event) {
+  const url = process.env.BASERA_N8N_WEBHOOK_URL;
+  const secret = process.env.BASERA_N8N_WEBHOOK_SECRET;
+  if (!url || !secret) return false;
+  try {
+    const result = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Basera-Webhook-Secret': secret },
+      body: JSON.stringify(event),
+    });
+    return result.ok;
+  } catch { return false; }
 }
 
 function twilioConfig() {
@@ -299,8 +312,12 @@ export default async function handler(req, res) {
         } else {
           await sql`INSERT INTO basera_roommate_requests (from_user_id, to_user_id) VALUES (${account.user_id}, ${targetId})`;
         }
-        const emailNotified = await sendBaseraEmail(target.email, 'You have a roommate request on Basera',
-          `${account.name} would like to connect with you as a potential roommate. Sign in to Basera and open Roommates to accept or decline. Contact numbers stay private unless you both accept.`);
+        const emailNotified = await sendBaseraN8nEvent({
+          event: 'roommate.request.created', to: target.email, replyTo: account.email,
+          subject: 'You have a roommate request on Basera',
+          text: `${account.name} would like to connect with you as a potential roommate. Sign in to Basera and open Roommates to accept or decline. Contact numbers stay private unless you both accept.`,
+          requesterName: account.name, recipientEmail: target.email,
+        });
         return response(res, 201, { ok: true, status: 'pending', emailNotified });
       }
       const decision = path.match(/^\/api\/roommates\/requests\/([0-9a-f-]+)$/i);
@@ -313,8 +330,12 @@ export default async function handler(req, res) {
         let emailNotified = false;
         if (status === 'accepted') {
           const [requester] = await sql`SELECT email FROM basera_roommate_profiles WHERE user_id = ${rows[0].from_user_id}`;
-          if (requester) emailNotified = await sendBaseraEmail(requester.email, 'Your roommate request was accepted',
-            `${account.name} accepted your roommate request on Basera. Sign in and open Roommates to see each other's contact numbers.`);
+          if (requester) emailNotified = await sendBaseraN8nEvent({
+            event: 'roommate.request.accepted', to: requester.email, replyTo: account.email,
+            subject: 'Your roommate request was accepted',
+            text: `${account.name} accepted your roommate request on Basera. Sign in and open Roommates to see each other's contact numbers.`,
+            accepterName: account.name, recipientEmail: requester.email,
+          });
         }
         return response(res, 200, { ok: true, status, emailNotified });
       }
@@ -329,7 +350,6 @@ export default async function handler(req, res) {
       const input = await readBody(req);
       const category = String(input.category || '');
       if (!['maintenance', 'movers', 'furniture', 'insurance', 'community', 'coworking'].includes(category)) return response(res, 400, { error: 'Choose a service category.' });
-      const to = serviceInbox(category);
       const urgency = ['Low', 'Medium', 'High'].includes(input.urgency) ? input.urgency : 'Medium';
       const description = String(input.description || '').trim().slice(0, 3000);
       const subject = String(input.subject || '').trim().slice(0, 160);
@@ -343,11 +363,18 @@ export default async function handler(req, res) {
       let emailStatus = 'not-configured';
       const forwardedHost = req.headers['x-forwarded-host'] || req.headers.host || 'localhost';
       const forwardedProto = req.headers['x-forwarded-proto'] || 'https';
-      const siteUrl = (process.env.BASERA_SITE_URL || `${forwardedProto}://${forwardedHost}`).replace(/\/$/, '');
-      const serviceUrl = `${siteUrl}/api/living/requests/${saved.id}/service?token=${serviceToken}`;
-      if (to.length && process.env.RESEND_API_KEY && process.env.BASERA_EMAIL_FROM) {
-        emailStatus = await sendBaseraEmail(to, `[Basera ${category}] ${subject}`,
-          `Service request ${saved.id}\n\nCategory: ${category}\nUrgency: ${urgency}\nProperty: ${data.propertyTitle || 'Not specified'}\nFrom: ${data.requesterName} <${data.requesterEmail}>\n\n${description}\n\nReply to this email to contact the requester.\nUpdate request status (link expires in 30 days): ${serviceUrl}`, data.requesterEmail) ? 'sent' : 'failed';
+      const serviceApiUrl = (process.env.BASERA_API_URL || `${forwardedProto}://${forwardedHost}/api`).replace(/\/$/, '');
+      const serviceUrl = `${serviceApiUrl}/living/requests/${saved.id}/service?token=${serviceToken}`;
+      const emailSubject = `[Basera ${category}] ${subject}`;
+      const emailText = `Service request ${saved.id}\n\nCategory: ${category}\nUrgency: ${urgency}\nProperty: ${data.propertyTitle || 'Not specified'}\nFrom: ${data.requesterName} <${data.requesterEmail}>\n\n${description}\n\nReply to this email to contact the requester.\nUpdate request status (link expires in 30 days): ${serviceUrl}`;
+      if (process.env.BASERA_N8N_WEBHOOK_URL && process.env.BASERA_N8N_WEBHOOK_SECRET) {
+        const sent = await sendBaseraN8nEvent({
+          event: 'contact.request.created', requestId: saved.id, category, urgency, subject,
+          description, propertyTitle: data.propertyTitle || '', requesterName: data.requesterName,
+          requesterEmail: data.requesterEmail, to: null, replyTo: data.requesterEmail, emailSubject, emailText,
+          serviceUrl, createdAt: saved.created_at,
+        });
+        emailStatus = sent ? 'sent' : 'failed';
       }
       return response(res, 201, { request: { id: saved.id, ...data, status: saved.status, createdAt: saved.created_at, emailStatus } });
     }

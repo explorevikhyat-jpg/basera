@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "private": true,
   "scripts": {
-    "build": "esbuild src/main.jsx --bundle --minify --format=iife --target=es2018 --loader:.js=jsx --jsx=automatic --outfile=dist/bundle.js",
+    "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
     "backend": "node backend/server.mjs",
     "backend:demo": "node backend/server.mjs --demo",

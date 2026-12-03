@@ -5,8 +5,8 @@ This file lists the one-time account and deployment settings needed for email si
 ## Supabase email sign-in
 
 1. In Supabase, open **Authentication → Providers → Email** and enable email sign-in. The app sends a magic link for both sign-up and sign-in; it does not use an OTP code.
-2. Under **Authentication → URL Configuration**, set the production **Site URL** to the deployed Basera URL. Add the production URL, Vercel preview URLs used by contributors, and `http://localhost:5173` to **Redirect URLs** as needed.
-3. In the Vercel project, add these environment variables for Production and Preview:
+2. Under **Authentication → URL Configuration**, set the production **Site URL** to the deployed Basera frontend URL. Add that frontend URL, Vercel preview URLs used by contributors, and `http://localhost:5173` to **Redirect URLs** as needed.
+3. In the backend/Vercel project, add these environment variables for Production and Preview:
    - `SUPABASE_URL` — the project URL.
    - `SUPABASE_ANON_KEY` — the project’s public anon/publishable key. Never use a service-role key in the app.
 4. Supabase’s default mailer has sending limits. If email delivery is unreliable, configure Supabase’s custom SMTP provider in the Supabase dashboard; no n8n flow is required for authentication emails.
@@ -17,23 +17,35 @@ The Vercel API uses Neon Postgres. Add `DATABASE_URL` to the Vercel project envi
 
 The roommate directory, mutual requests, contact-number sharing, service request records, and existing listing data use this database. Requests and profiles are tied to the authenticated Supabase user ID.
 
-## Service email delivery with Resend
+## Frontend and API on different hosts
 
-The living contact form saves every submitted request in Postgres. It sends an email only when a category inbox and Resend sender are configured. Add these variables in Vercel (Production and Preview if preview email delivery is wanted):
+The frontend defaults to requesting `/api` from its own host. That works when Vercel hosts both the static files and the functions. A Render static site does not run this repository's Vercel functions, so point it to the separate API host:
 
-- `RESEND_API_KEY` — secret API key from the Basera Resend account.
-- `BASERA_EMAIL_FROM` — a sender address on a domain verified with Resend, for example `Basera Support <support@example.com>`.
-- `BASERA_SITE_URL` — canonical deployed app URL used to build service status links.
-- `BASERA_MAINTENANCE_EMAIL` — maintenance inbox.
-- `BASERA_MOVERS_EMAIL` — movers and relocation inbox.
-- `BASERA_FURNITURE_EMAIL` — furniture inbox.
-- `BASERA_INSURANCE_EMAIL` — insurance inbox.
-- `BASERA_COMMUNITY_EMAIL` — community inbox.
-- `BASERA_COWORKING_EMAIL` — co-working inbox (used for professional accounts).
+1. Keep the API deployed as Vercel Functions from this repository (or use another server that implements the same `/api/*` routes).
+2. In the frontend host's build environment, set `BASERA_API_URL` to the API origin plus `/api`, such as `https://your-basera-project.vercel.app/api`. This value is public; do not use a secret here.
+3. Build/publish with `npm ci`, `npm run build`, and `dist` as the publish directory. The build writes the URL into `dist/index.html` before the app bundle loads.
+4. The API derives its public URL from the request host for service-team links. If the API sits behind a proxy that changes the host, set `BASERA_API_URL` in the API host's environment too.
+5. Redeploy the frontend and API. In browser DevTools → Network, check that `auth-config`, `roommates/*`, and `living/requests` go to the API host and return 2xx responses. A `401` means sign-in/token configuration; `503` means a backend environment variable is missing; `404` means the API URL points at a host/path without these routes.
 
-Each inbox can contain one email address or a comma-separated list. The request email includes a reference, category, urgency, selected property (if any), and the requester’s sign-up email as the reply-to address. It also contains a private, 30-day link the service team can use to set the request status to Accepted, In progress, or Resolved. Limit access to the service inbox to the people handling requests. Roommate request and acceptance notification emails use the same Resend sender and API key. A requester’s contact number is not included in those notifications; it is shown in the app only after both people accept.
+The API currently sends permissive CORS headers for its bearer-token API. Do not switch the app to cookie credentials without changing that policy. The demo login in the UI is browser-only and cannot create authenticated roommate/contact requests; use a verified Supabase account for live flows.
 
-If a service inbox or Resend setting is missing, Basera still stores the request and shows that email delivery is not configured. Set the variables and redeploy to enable email delivery. The requester can refresh the status list in Basera after the service team updates it from the email link; email replies themselves are not parsed automatically.
+## n8n email notifications
+
+Contact and roommate requests are persisted in Neon by the authenticated API. After a successful database write, the API sends a webhook event to n8n. n8n is the only provider for these notification emails; it sends them using the connected Gmail, SMTP, or other mail-provider credentials. Supabase magic-link authentication remains separate and does not use this workflow.
+
+The API checks the Supabase user and commits contact/roommate changes to Neon first. n8n only sends notifications; matching, request status, and contact-number sharing remain controlled by the authenticated API. Supabase magic-link authentication is separate and does not use this workflow.
+
+1. In n8n, create a workflow with a **Webhook** node using `POST`, path `basera-events`, and **Header Auth**. Name the credential header `X-Basera-Webhook-Secret` and give it a long random value. Configure it to respond through a **Respond to Webhook** node.
+2. Add a **Switch** node on `{{$json.body.event}}` with these cases: `contact.request.created`, `roommate.request.created`, and `roommate.request.accepted`.
+3. For contact requests, add another Switch on `{{$json.body.category}}` (`maintenance`, `movers`, `furniture`, `insurance`, `community`, `coworking`). Route each case to its service-team inbox. For roommate events, send to `{{$json.body.to}}`; these emails do not expose contact numbers.
+4. Connect the branches to an email node (SMTP, Gmail, or another supported provider). Use `{{$json.body.emailSubject || $json.body.subject}}` as subject, `{{$json.body.emailText || $json.body.text}}` as text, and `{{$json.body.replyTo}}` as reply-to when present. Contact requests include a request ID and private status URL.
+5. Finish with **Respond to Webhook**, returning JSON `{ "ok": true }` only after the email node succeeds. Add an error branch with a non-2xx response so Basera can show delivery failure.
+6. Activate the workflow and copy its **Production URL**. In the API host's environment, set `BASERA_N8N_WEBHOOK_URL` to that URL and `BASERA_N8N_WEBHOOK_SECRET` to the same random value configured in n8n's Header Auth credential. Redeploy the API.
+7. Keep team inbox addresses inside n8n or backend environment variables; never place inbox credentials or the shared webhook secret in browser code.
+
+Expected event fields: contact events use `event`, `requestId`, `category`, `urgency`, `subject`, `description`, `requesterName`, `requesterEmail`, `emailSubject`, `emailText`, and `serviceUrl`. Roommate events use `event`, `to`, `replyTo`, `subject`, `text`, plus the requester/accepter name. Contact events have no `to`; your category Switch must select the right service-team address.
+
+Test with two verified Supabase accounts: submit a contact request, send a roommate request, then accept it. Confirm the requests persist in Basera/Neon, the right inbox receives each email, and the acceptance unlocks the two users' contact numbers in the app. The API writes the data before calling n8n, so a mail delivery failure does not erase a request.
 
 ## Publish updates
 
@@ -41,6 +53,6 @@ Changes are committed and pushed to `main` when the project owner has granted di
 
 ## Protect credentials
 
-- Do not paste `DATABASE_URL`, `RESEND_API_KEY`, SMTP credentials, or any Supabase service-role key into source files, issues, screenshots, or this manual.
+- Do not paste `DATABASE_URL`, the n8n webhook secret, SMTP credentials, or any Supabase service-role key into source files, issues, screenshots, or this manual.
 - Store server secrets in Vercel Project Settings → Environment Variables.
 - Rotate any credential that has been committed or shared outside the authorized team.

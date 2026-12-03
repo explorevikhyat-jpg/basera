@@ -1121,6 +1121,13 @@ export default function BaseraApp() {
     setRoommateRequests(requests || []);
     setRoommateProfiles(profiles || []);
   }
+  useEffect(() => {
+    if (tab !== "roommates" || !showMatches || !currentUser?.id || currentUser.demo) return;
+    const refresh = () => refreshRoommateData().catch((error) => setRoommateMessage(error.message || "Couldn't refresh roommate requests."));
+    refresh();
+    const interval = setInterval(refresh, 10_000);
+    return () => clearInterval(interval);
+  }, [tab, showMatches, currentUser?.id, currentUser?.demo, selectedCity]);
   async function publishRoommateProfile() {
     setRoommateBusy(true); setRoommateMessage("");
     try {
@@ -1134,7 +1141,7 @@ export default function BaseraApp() {
     try {
       const result = await api("/roommates/requests", { method: "POST", body: JSON.stringify({ targetUserId }) });
       await refreshRoommateData();
-      setRoommateMessage(result.emailNotified ? "Request sent. They were emailed and can accept or decline in Roommates." : "Request sent. They will see it in Roommates; email notifications need the Resend settings in manual.md.");
+      setRoommateMessage(result.emailNotified ? "Request sent. They were emailed and can accept or decline in Roommates." : "Request saved. They will see it in Roommates; email notifications need the n8n workflow settings in manual.md.");
     }
     catch (error) { setRoommateMessage(error.message || "Couldn't send your request."); }
   }
@@ -1155,8 +1162,8 @@ export default function BaseraApp() {
       setLivingMessage(request.emailStatus === "sent"
         ? `Request ${request.id.slice(0, 8)} was emailed to the ${livingDraft.category} team. They can update its status from their email; reply there to continue.`
         : request.emailStatus === "failed"
-          ? `Request ${request.id.slice(0, 8)} was saved, but the notification email could not be sent. Ask the site admin to check the service inbox and Resend settings.`
-          : `Request ${request.id.slice(0, 8)} was saved, but email delivery is not configured. Ask the site admin to add the service inbox and Resend settings.`);
+          ? `Request ${request.id.slice(0, 8)} was saved, but the notification email could not be sent. Ask the site admin to check the n8n workflow.`
+          : `Request ${request.id.slice(0, 8)} was saved, but email delivery is not configured. Ask the site admin to configure the n8n workflow.`);
       setLivingDraft((draft) => ({ ...draft, subject: "", description: "" }));
     } catch (error) { setLivingMessage(error.message || "Couldn't submit your request."); }
     setLivingBusy(false);
