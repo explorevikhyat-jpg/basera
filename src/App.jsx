@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { createClient } from "@supabase/supabase-js";
 import {
   Search, MapPin, Wifi, UtensilsCrossed, ShieldCheck, ShieldQuestion, Clock, Star,
   Users, Home, SlidersHorizontal, X, ArrowRight, Sparkles, Cigarette, BookOpen,
@@ -8,9 +9,8 @@ import {
 } from "lucide-react";
 
 import { AC_VALUES, AC_FILTER_OPTIONS, normalizeAc, matchesAcFilter } from "./filters.mjs";
-import { ROLES, CATEGORIES, normalizeRole, normalizePersona, roleLabel, personaLabel, describeAccount, checkLoginMatch, navIdsForRole } from "./accounts.mjs";
+import { ROLES, CATEGORIES, normalizeRole, normalizePersona, roleLabel, personaLabel, describeAccount, navIdsForRole } from "./accounts.mjs";
 
-const sessionCache = { phone: null };
 const API_BASE = typeof window !== "undefined" && window.BASERA_API_URL
   ? window.BASERA_API_URL
   : typeof window !== "undefined" && !["localhost", "127.0.0.1"].includes(window.location.hostname)
@@ -24,44 +24,8 @@ const api = async (path, options = {}) => {
   return data;
 };
 
-/** Normalizes phone input so formatting differences never create duplicate accounts. */
-function normalizePhone(raw) {
-  const digits = String(raw || "").replace(/[^\d+]/g, "");
-  const stripped = digits.replace(/^0+/, "");
-  if (stripped.startsWith("+")) return stripped;
-  if (stripped.length === 10) return "+91" + stripped; // default to India country code
-  if (stripped.length > 10) return "+" + stripped;
-  return stripped;
-}
-function isValidPhone(raw) {
-  const n = normalizePhone(raw);
-  return /^\+\d{10,15}$/.test(n);
-}
-function maskPhone(phone) {
-  if (!phone) return "";
-  return phone.slice(0, -4).replace(/\d/g, "•") + phone.slice(-4);
-}
-
-/**
- * OTP delivery/verification is abstracted behind these two functions so a real
- * SMS provider (Twilio, MSG91, Firebase, etc.) can be wired in without touching
- * any UI code — just replace the bodies below with real API calls.
- * No production OTP is hardcoded: the code is generated fresh per request,
- * lives only in memory (never persisted to localStorage), and expires.
- */
-const OTP_RESEND_COOLDOWN_S = 30;
-async function sendOtpToPhone(phone, context) {
-  const data = await api("/auth/otp", { method: "POST", body: JSON.stringify({ phone, mode: context.mode, role: context.role, persona: context.persona }) });
-  return { code: data.demoCode || null, challenge: data.challenge || null, expiresAt: data.expiresAt };
-}
-async function verifyOtpWithBackend(session, enteredCode) {
-  if (!session) return { ok: false, reason: "No OTP was requested for this number." };
-  try {
-    const { mode, name, role, persona } = session.context;
-    const data = await api("/auth/verify", { method: "POST", body: JSON.stringify({ phone: session.phone, code: enteredCode, challenge: session.challenge, mode, name, role, persona }) });
-    try { localStorage.setItem("basera:token", data.token); } catch {}
-    return { ok: true, account: data.account };
-  } catch (error) { return { ok: false, reason: error.message }; }
+function readPendingAuth() {
+  try { return JSON.parse(localStorage.getItem("basera:pending-email-auth") || "null"); } catch { return null; }
 }
 
 /** Self-hosted persistence — survives refresh; no external artifact storage required. */
@@ -87,21 +51,6 @@ const baseraDb = {
   saveJson(k, v) {
     this.set(k, JSON.stringify(v));
   },
-  getAccounts() { return this.loadJson("data:accounts", {}); },
-  saveAccount(account) {
-    const accounts = this.getAccounts();
-    accounts[account.phone] = account;
-    this.saveJson("data:accounts", accounts);
-  },
-  getSessionPhone() {
-    if (sessionCache.phone) return sessionCache.phone;
-    return this.loadJson("session:phone", null);
-  },
-  setSessionPhone(phone) {
-    sessionCache.phone = phone || null;
-    if (phone) this.saveJson("session:phone", phone);
-    else this.remove("session:phone");
-  },
   loadProperties(seed) {
     return this.loadJson("data:properties", null) ?? seed;
   },
@@ -123,7 +72,6 @@ const baseraDb = {
       }
       keys.forEach((full) => localStorage.removeItem(full));
     } catch (e) {}
-    sessionCache.phone = null;
   },
 };
 
@@ -602,8 +550,8 @@ function ChoiceCard({ selected, onClick, icon: Icon, title, blurb, name }) {
 
 function AuthPortal({
   darkMode, setDarkMode, authMode, setAuthMode, authRole, setAuthRole, authPersona, setAuthPersona,
-  authForm, setAuthForm, authError, authBusy, authStep,
-  onSendOtp, onVerifyOtp, onChangeNumber, resendCooldown, devOtpHint,
+  authForm, setAuthForm, authError, authBusy, authStep, authSetupError,
+  onSendEmail, onCheckEmail, onChangeEmail, resendCooldown,
 }) {
   const roleIcon = { customer: Users, lister: Building2 };
   const catIcon = { student: BookOpen, professional: Briefcase };
@@ -617,10 +565,10 @@ function AuthPortal({
       <Notice i={2} className="w-full max-w-lg p-6" style={{ transform: "rotate(-0.4deg)" }}>
         <p className="font-mono text-[11px] uppercase tracking-[0.2em] mb-1" style={{ color: "var(--marigold)" }}>Basera accounts</p>
         <h2 style={{ ...HEAD, fontSize: 30, color: "var(--ink)" }}>
-          {authStep === "otp" ? "Verify your number" : isLogin ? "Log in" : "Create account"}
+          {authStep === "email-sent" ? "Check your email" : isLogin ? "Log in" : "Create account"}
         </h2>
 
-        {authStep === "phone" && (
+        {authStep === "email" && (
           <>
             <div className="flex mt-4" role="tablist" aria-label="Log in or sign up" style={{ border: "1px solid color-mix(in srgb, var(--ink) 20%, transparent)", borderRadius: 6, overflow: "hidden" }}>
               {[{ id: "login", label: "Log in" }, { id: "signup", label: "Sign up" }].map(({ id, label }) => (
@@ -642,39 +590,34 @@ function AuthPortal({
               ))}
             </div>
 
-            <p className="text-[11px] font-mono uppercase tracking-wide mt-5 mb-1" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>3 &middot; Your number</p>
+            <p className="text-[11px] font-mono uppercase tracking-wide mt-5 mb-1" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>3 &middot; Your email</p>
             <p className="text-xs mb-2" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>
-              {isLogin ? "Demo access: enter a valid mobile number and your account type." : "Create a demo profile on this device with a valid mobile number."}
+              {isLogin ? "We’ll email you a secure sign-in link." : "We’ll email you a link to verify your address and create your account."}
             </p>
             <div className="space-y-3">
               {!isLogin && (
                 <input placeholder="Full name" value={authForm.name} onChange={(e) => setAuthForm((f) => ({ ...f, name: e.target.value }))} className="w-full text-sm px-3 py-2" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
               )}
-              <input type="tel" inputMode="tel" autoComplete="tel" placeholder="Phone number (e.g. 98765 43210)" value={authForm.phone} onChange={(e) => setAuthForm((f) => ({ ...f, phone: e.target.value }))} className="w-full text-sm px-3 py-2 font-mono" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
+              <input type="email" inputMode="email" autoComplete="email" placeholder="you@example.com" value={authForm.email} onChange={(e) => setAuthForm((f) => ({ ...f, email: e.target.value }))} className="w-full text-sm px-3 py-2 font-mono" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
+              {authSetupError && <p role="alert" className="text-sm" style={{ color: "var(--stamp)" }}>{authSetupError}</p>}
               {authError && <p role="alert" className="text-sm" style={{ color: "var(--stamp)" }}>{authError}</p>}
-              <button type="button" disabled={authBusy} onClick={onSendOtp} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50 flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "#1E2A38" }}>{authBusy ? <Loader2 size={16} className="spin" /> : <LogIn size={16} />} Continue as {roleLabel(authRole)} / {personaLabel(authPersona)}</button>
+              <button type="button" disabled={authBusy || !!authSetupError} onClick={onSendEmail} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50 flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "#1E2A38" }}>{authBusy ? <Loader2 size={16} className="spin" /> : <LogIn size={16} />} Continue as {roleLabel(authRole)} / {personaLabel(authPersona)}</button>
             </div>
           </>
         )}
 
-        {authStep === "otp" && (
+        {authStep === "email-sent" && (
           <>
             <p className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase mt-3 px-2 py-1" style={{ background: "color-mix(in srgb, var(--marigold) 16%, transparent)", color: "var(--ink)", borderRadius: 4 }}>{isLogin ? "Logging in as" : "Signing up as"} {describeAccount({ role: authRole, persona: authPersona })}</p>
-            <p className="text-sm mt-2" style={{ color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>Enter the 6-digit code sent to <span className="font-mono font-bold">{authForm.phone}</span>.</p>
+            <p className="text-sm mt-3" style={{ color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>We sent a secure sign-in link to <span className="font-mono font-bold">{authForm.email}</span>. Open it in this browser to continue. If it doesn’t arrive, check spam and confirm you used the right email.</p>
             <div className="space-y-3 mt-5">
-              <input type="text" inputMode="numeric" pattern="\d*" maxLength={6} autoFocus placeholder="••••••" value={authForm.otp} onChange={(e) => setAuthForm((f) => ({ ...f, otp: e.target.value.replace(/\D/g, "").slice(0, 6) }))} className="w-full text-center text-2xl tracking-[0.5em] font-mono px-3 py-3" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
               {authError && <p role="alert" className="text-sm" style={{ color: "var(--stamp)" }}>{authError}</p>}
-              <button type="button" disabled={authBusy || authForm.otp.length !== 6} onClick={onVerifyOtp} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50 flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "#1E2A38" }}>{authBusy ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />} Verify &amp; continue</button>
+              <button type="button" disabled={authBusy} onClick={onCheckEmail} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50 flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "#1E2A38" }}>{authBusy ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />} I opened the link</button>
               <div className="flex items-center justify-between text-xs font-mono">
-                <button type="button" onClick={onChangeNumber} className="underline" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Change number / type</button>
-                <button type="button" disabled={resendCooldown > 0 || authBusy} onClick={onSendOtp} className="underline disabled:no-underline disabled:opacity-50" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>{resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend OTP"}</button>
+                <button type="button" onClick={onChangeEmail} className="underline" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Change email / type</button>
+                <button type="button" disabled={resendCooldown > 0 || authBusy} onClick={onSendEmail} className="underline disabled:no-underline disabled:opacity-50" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>{resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend link"}</button>
               </div>
             </div>
-            {devOtpHint && (
-              <p className="text-[11px] mt-4 font-mono px-2.5 py-2" style={{ background: "var(--kraft)", color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>
-                Demo mode — no SMS provider is connected, so we can't text you. Your code: <span className="font-bold">{devOtpHint}</span> (a real deployment would send this by SMS and never show it here).
-              </p>
-            )}
           </>
         )}
       </Notice>
@@ -837,24 +780,24 @@ export default function BaseraApp() {
   function toggleFavorite(id) { setFavorites((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id])); }
 
 
-  // ---- auth (phone + OTP) + subscription (mock "database" via window.storage, shared across users of this artifact) ----
+  // ---- Supabase email auth + app subscription state ----
   const [authChecked, setAuthChecked] = useState(false);
-  const [currentUser, setCurrentUser] = useState(null); // { phone, name, role, persona }
+  const [currentUser, setCurrentUser] = useState(null); // { email, name, role, persona }
+  const [supabaseClient, setSupabaseClient] = useState(null);
+  const [authSetupError, setAuthSetupError] = useState("");
   // Category (student | professional) is fixed by the account — it is chosen at sign-up, not toggled in the UI.
   const persona = normalizePersona(currentUser?.persona);
   const isOwner = normalizeRole(currentUser?.role) === "lister";
-  const [authMode, setAuthMode] = useState("login"); // 'login' | 'signup'
-  const [authRole, setAuthRole] = useState("customer"); // 'customer' (tenant) | 'lister' (owner)
-  const [authPersona, setAuthPersona] = useState("student"); // 'student' | 'professional'
-  const [authStep, setAuthStep] = useState("phone"); // 'phone' | 'otp'
-  const [authForm, setAuthForm] = useState({ name: "", phone: "", otp: "" });
+  const [authMode, setAuthMode] = useState(() => readPendingAuth()?.mode || "login");
+  const [authRole, setAuthRole] = useState(() => readPendingAuth()?.role || "customer");
+  const [authPersona, setAuthPersona] = useState(() => readPendingAuth()?.persona || "student");
+  const [authStep, setAuthStep] = useState(() => readPendingAuth()?.step || "email");
+  const [authForm, setAuthForm] = useState(() => ({ name: readPendingAuth()?.name || "", email: readPendingAuth()?.email || "" }));
   const [authError, setAuthError] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [subscription, setSubscription] = useState(null); // { active, plan, price }
   const [subBusy, setSubBusy] = useState(false);
-  const [otpSession, setOtpSession] = useState(null); // { phone, code, expiresAt, attempts } — memory only, never persisted
   const [resendCooldown, setResendCooldown] = useState(0);
-  const [devOtpHint, setDevOtpHint] = useState("");
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -863,81 +806,107 @@ export default function BaseraApp() {
   }, [resendCooldown]);
 
   useEffect(() => {
-    const phone = baseraDb.getSessionPhone();
-    const account = phone ? baseraDb.getAccounts()[phone] : null;
-    if (account) {
-      setCurrentUser({ phone: account.phone, name: account.name, role: normalizeRole(account.role), persona: normalizePersona(account.persona) });
-      setSubscription({ active: !!account.subscriptionActive, plan: account.plan || null });
+    try { localStorage.removeItem("basera:token"); } catch {}
+    let active = true;
+    let authSubscription;
+    const acceptUser = (user, client) => {
+      if (!user) { setCurrentUser(null); setSubscription(null); return; }
+      const metadata = user.user_metadata || {};
+      const role = normalizeRole(metadata.basera_role);
+      const userPersona = normalizePersona(metadata.basera_persona);
+      const pending = readPendingAuth();
+      if (pending?.email?.toLowerCase() === user.email?.toLowerCase() && (role !== normalizeRole(pending.role) || userPersona !== normalizePersona(pending.persona))) {
+        setAuthError(`This email is registered as ${describeAccount({ role, persona: userPersona })}. Choose that account type to log in.`);
+        setTimeout(() => client.auth.signOut(), 0);
+        return;
+      }
+      try { localStorage.removeItem("basera:pending-email-auth"); localStorage.removeItem("basera:token"); } catch {}
+      setAuthMode("login");
+      setAuthRole(role);
+      setAuthPersona(userPersona);
+      setAuthStep("email");
+      setAuthForm({ name: "", email: "" });
+      setAuthError("");
+      setCurrentUser({ id: user.id, email: user.email, name: metadata.full_name || user.email?.split("@")[0] || "Basera member", role, persona: userPersona });
+      setSubscription({ active: false, plan: null });
+    };
+    async function initializeAuth() {
+      try {
+        const response = await fetch(`${API_BASE}/auth-config`, { cache: "no-store" });
+        const config = await response.json().catch(() => ({}));
+        if (!response.ok || !config.supabaseUrl || !config.supabaseAnonKey) throw new Error(config.error || "Supabase email sign-in is not configured yet.");
+        const client = createClient(config.supabaseUrl, config.supabaseAnonKey, {
+          auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+        });
+        if (!active) return;
+        setSupabaseClient(client);
+        const { data } = client.auth.onAuthStateChange((_event, session) => acceptUser(session?.user, client));
+        authSubscription = data.subscription;
+        const { data: sessionData, error } = await client.auth.getSession();
+        if (error) throw error;
+        if (sessionData.session?.user) acceptUser(sessionData.session.user, client);
+      } catch (error) {
+        if (active) setAuthSetupError(error.message || "Email sign-in could not be initialized.");
+      } finally {
+        if (active) setAuthChecked(true);
+      }
     }
-    setAuthChecked(true);
+    initializeAuth();
+    return () => { active = false; authSubscription?.unsubscribe(); };
   }, []);
 
-  // Demo authorization is local: validate the mobile number and save a profile in this browser.
-  async function handleSendOtp() {
+  async function handleSendEmail() {
     setAuthError(""); setAuthBusy(true);
-    const phone = normalizePhone(authForm.phone);
-    if (!isValidPhone(authForm.phone)) { setAuthError("Enter a valid phone number."); setAuthBusy(false); return; }
+    const email = authForm.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setAuthError("Enter a valid email address."); setAuthBusy(false); return; }
     if (authMode === "signup" && !authForm.name.trim()) { setAuthError("Enter your name."); setAuthBusy(false); return; }
-    const existing = baseraDb.getAccounts()[phone];
-    if (authMode === "login" && existing) {
-      const match = checkLoginMatch(existing, authRole, authPersona);
-      if (!match.ok) { setAuthError(match.reason); setAuthBusy(false); return; }
-    }
-    const account = authMode === "login" && existing ? existing : {
-      phone, name: authForm.name.trim() || "Demo user", role: authRole, persona: authPersona,
-      subscriptionActive: false, plan: null,
+    if (!supabaseClient) { setAuthError("Email sign-in is not configured yet."); setAuthBusy(false); return; }
+    const pending = { email, name: authForm.name.trim(), mode: authMode, role: authRole, persona: authPersona, step: "email-sent" };
+    try { localStorage.setItem("basera:pending-email-auth", JSON.stringify(pending)); } catch {}
+    const options = {
+      shouldCreateUser: authMode === "signup",
+      emailRedirectTo: window.location.origin,
+      ...(authMode === "signup" ? { data: { full_name: pending.name, basera_role: authRole, basera_persona: authPersona } } : {}),
     };
-    baseraDb.saveAccount(account);
-    baseraDb.setSessionPhone(phone);
-    try { localStorage.removeItem("basera:token"); } catch {}
-    setCurrentUser({ phone, name: account.name, role: normalizeRole(account.role), persona: normalizePersona(account.persona) });
-    setSubscription({ active: !!account.subscriptionActive, plan: account.plan || null });
-    setAuthBusy(false);
-  }
-
-  // Step 2: verify the code server-side (simulated), then create or log into the account.
-  async function handleVerifyOtp() {
-    setAuthError(""); setAuthBusy(true);
-    const result = await verifyOtpWithBackend(otpSession, authForm.otp.trim());
-    if (!result.ok) {
-      setOtpSession((s) => (s ? { ...s, attempts: s.attempts + 1 } : s));
-      setAuthError(result.reason);
+    let error;
+    try {
+      ({ error } = await supabaseClient.auth.signInWithOtp({ email, options }));
+    } catch (requestError) {
+      error = requestError;
+    }
+    if (error) {
+      setAuthError(error.message || "We couldn't send the sign-in email. Try again shortly.");
       setAuthBusy(false);
       return;
     }
-    const phone = otpSession.phone;
-    const existing = result.account;
-    if (authMode === "signup") {
-      const acc = { name: authForm.name.trim(), phone, phoneVerified: true, role: authRole, persona: authPersona, subscriptionActive: false, plan: null };
-      // The API creates the account after verifying the OTP.
-      baseraDb.setSessionPhone(phone);
-      setCurrentUser({ phone, name: acc.name, role: acc.role, persona: acc.persona });
-      setSubscription({ active: false, plan: null });
-    } else {
-      const match = checkLoginMatch(existing, authRole, authPersona);
-      if (!match.ok) { setAuthError(match.reason); setAuthBusy(false); return; }
-      baseraDb.setSessionPhone(phone);
-      setCurrentUser({ phone, name: existing.name, role: normalizeRole(existing.role), persona: normalizePersona(existing.persona) });
-      setSubscription({ active: !!existing.subscriptionActive, plan: existing.plan || null });
-    }
-    setOtpSession(null);
-    setDevOtpHint("");
-    setAuthStep("phone");
-    setAuthForm({ name: "", phone: "", otp: "" });
+    setAuthForm({ name: pending.name, email });
+    setAuthStep("email-sent");
+    setResendCooldown(30);
     setAuthBusy(false);
   }
 
-  function handleChangeNumber() {
-    setOtpSession(null);
-    setDevOtpHint("");
+  async function handleCheckEmail() {
+    setAuthError(""); setAuthBusy(true);
+    try {
+      const { data, error } = await supabaseClient.auth.getSession();
+      if (error) setAuthError(error.message);
+      else if (data.session?.user) setAuthError("");
+      else setAuthError("The link hasn’t been confirmed in this browser yet. Open the latest email link, then check again.");
+    } catch (error) {
+      setAuthError(error.message || "Couldn't check the sign-in session. Try again.");
+    }
+    setAuthBusy(false);
+  }
+
+  function handleChangeEmail() {
+    try { localStorage.removeItem("basera:pending-email-auth"); } catch {}
     setAuthError("");
     setResendCooldown(0);
-    setAuthStep("phone");
-    setAuthForm((f) => ({ ...f, otp: "" }));
+    setAuthStep("email");
   }
 
   async function refreshSubscriptionFromDb() {
-    if (!currentUser?.phone) return;
+    if (!currentUser?.email) return;
     try { const { account } = await api("/me"); setSubscription({ active: !!account.subscriptionActive, plan: account.plan || null }); } catch {}
   }
 
@@ -951,18 +920,16 @@ export default function BaseraApp() {
     );
   }
 
-  function logout() {
-    try { localStorage.removeItem("basera:token"); } catch {}
-    baseraDb.setSessionPhone(null);
+  async function logout() {
+    try { localStorage.removeItem("basera:pending-email-auth"); localStorage.removeItem("basera:token"); } catch {}
+    try { await supabaseClient?.auth.signOut(); } catch {}
     setCurrentUser(null);
     setSubscription(null);
-    setAuthForm({ name: "", phone: "", otp: "" });
-    setAuthStep("phone");
+    setAuthForm({ name: "", email: "" });
+    setAuthStep("email");
     setAuthMode("login");
     setAuthRole("customer");
     setAuthPersona("student");
-    setOtpSession(null);
-    setDevOtpHint("");
     setResendCooldown(0);
     setAuthError("");
     setTab("properties");
@@ -1042,7 +1009,7 @@ export default function BaseraApp() {
   const [collegeEmail, setCollegeEmail] = useState("");
   const [officeEmail, setOfficeEmail] = useState("");
   const [partner, setPartner] = useState(null);
-  useEffect(() => { setPartner(null); setCollegeEmail(""); setOfficeEmail(""); }, [currentUser?.phone, persona]);
+  useEffect(() => { setPartner(null); setCollegeEmail(""); setOfficeEmail(""); }, [currentUser?.email, persona]);
   const [studentName, setStudentName] = useState("");
   const [agreementFor, setAgreementFor] = useState(null);
   const [signedIds, setSignedIds] = useState({});
@@ -1122,7 +1089,7 @@ export default function BaseraApp() {
       .sort((a, b) => b.score - a.score);
   }, [profile, selectedCity, persona]);
 
-  const myListings = properties.filter((p) => myListingIds.includes(p.id) || (p.ownerPhone && p.ownerPhone === currentUser?.phone));
+  const myListings = properties.filter((p) => myListingIds.includes(p.id) || (p.ownerPhone && p.ownerPhone === currentUser?.email));
   const checklistDone = Object.values(checklist).every(Boolean);
   const cartTotal = Object.entries(cart).reduce((sum, [id, qty]) => sum + (FURNITURE.find((f) => f.id === id)?.price || 0) * qty, 0);
   const cartCount = Object.values(cart).reduce((a, b) => a + b, 0);
@@ -1142,7 +1109,7 @@ export default function BaseraApp() {
       city: selectedCity, ...newListing, rent: +newListing.rent, dist: 0.5,
       dimensionValue: newListing.dimensionValue ? +newListing.dimensionValue : null,
       lat: loc?.lat ?? null, lng: loc?.lng ?? null, locationLabel: loc?.label || null,
-      ownerName: currentUser.name, ownerPhone: currentUser.phone,
+      ownerName: currentUser.name, ownerPhone: currentUser.email,
       status: "pending", premium: false, reviews: [],
     };
     let listing;
@@ -1248,11 +1215,11 @@ export default function BaseraApp() {
           authMode={authMode} setAuthMode={setAuthMode}
           authRole={authRole} setAuthRole={setAuthRole}
           authPersona={authPersona} setAuthPersona={setAuthPersona}
-          authStep={authStep}
+          authStep={authStep} authSetupError={authSetupError}
           authForm={authForm} setAuthForm={setAuthForm}
           authError={authError} authBusy={authBusy}
-          onSendOtp={handleSendOtp} onVerifyOtp={handleVerifyOtp} onChangeNumber={handleChangeNumber}
-          resendCooldown={resendCooldown} devOtpHint={devOtpHint}
+          onSendEmail={handleSendEmail} onCheckEmail={handleCheckEmail} onChangeEmail={handleChangeEmail}
+          resendCooldown={resendCooldown}
         />
       </>
     );
