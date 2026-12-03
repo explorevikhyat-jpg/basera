@@ -494,6 +494,12 @@ function AuthPortal({
               ))}
             </div>
 
+            <div className="mt-4 p-3" style={{ background: "var(--panel)", border: "1px solid color-mix(in srgb, var(--ink) 15%, transparent)", borderRadius: 4 }}>
+              {authSetupError ? <p role="alert" className="text-xs mb-2" style={{ color: "var(--stamp)" }}>Real email sign-in is unavailable right now: {authSetupError}</p> : <p className="text-xs mb-2" style={{ color: "var(--muted)" }}>Need to present or email sign-in isn’t working? Open the demo without email verification.</p>}
+              <button type="button" onClick={onDemoLogin} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "var(--ink)" }}><LogIn size={16} /> Open demo account now</button>
+              <p className="text-[10px] text-center font-mono mt-2" style={{ color: "var(--muted)" }}>Demo access is saved in this browser. Current role and category selections apply.</p>
+            </div>
+
             <p className="text-[11px] font-mono uppercase tracking-wide mt-5 mb-2" style={{ color: "var(--muted)" }}>1 &middot; {isLogin ? "Log in as" : "I am a"}</p>
             <div className="flex gap-3" role="radiogroup" aria-label="Account type">
               {ROLES.map((r) => (
@@ -517,11 +523,8 @@ function AuthPortal({
                 <input placeholder="Full name" value={authForm.name} onChange={(e) => setAuthForm((f) => ({ ...f, name: e.target.value }))} className="w-full text-sm px-3 py-2" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
               )}
               <input type="email" inputMode="email" autoComplete="email" placeholder="you@example.com" value={authForm.email} onChange={(e) => setAuthForm((f) => ({ ...f, email: e.target.value }))} className="w-full text-sm px-3 py-2 font-mono" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
-              {authSetupError && <p role="alert" className="text-sm" style={{ color: "var(--stamp)" }}>{authSetupError}</p>}
               {authError && <p role="alert" className="text-sm" style={{ color: "var(--stamp)" }}>{authError}</p>}
               <button type="button" disabled={authBusy || !!authSetupError} onClick={onSendEmail} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50 flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "#1E2A38" }}>{authBusy ? <Loader2 size={16} className="spin" /> : <LogIn size={16} />} Continue as {roleLabel(authRole)} / {personaLabel(authPersona)}</button>
-              <button type="button" onClick={onDemoLogin} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide flex items-center justify-center gap-2" style={{ background: "transparent", color: "var(--ink)", border: "1px solid color-mix(in srgb, var(--ink) 28%, transparent)" }}><LogIn size={16} /> Log in with demo account</button>
-              <p className="text-[11px] text-center font-mono" style={{ color: "color-mix(in srgb, var(--ink) 58%, transparent)" }}>demo@basera.example · no email verification · demo data stays in this browser</p>
             </div>
           </>
         )}
@@ -533,6 +536,7 @@ function AuthPortal({
             <div className="space-y-3 mt-5">
               {authError && <p role="alert" className="text-sm" style={{ color: "var(--stamp)" }}>{authError}</p>}
               <button type="button" disabled={authBusy} onClick={onCheckEmail} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50 flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "#1E2A38" }}>{authBusy ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />} I opened the link</button>
+              <button type="button" onClick={onDemoLogin} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide" style={{ background: "transparent", color: "var(--ink)", border: "1px solid color-mix(in srgb, var(--ink) 28%, transparent)" }}>Email not working? Continue in demo mode</button>
               <div className="flex items-center justify-between text-xs font-mono">
                 <button type="button" onClick={onChangeEmail} className="underline" style={{ color: "var(--muted)" }}>Change email / type</button>
                 <button type="button" disabled={resendCooldown > 0 || authBusy} onClick={onSendEmail} className="underline disabled:no-underline disabled:opacity-50" style={{ color: "var(--muted)" }}>{resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend link"}</button>
