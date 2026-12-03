@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from "react";
+import { createClient } from "@supabase/supabase-js";
 import {
   Search, MapPin, Wifi, UtensilsCrossed, ShieldCheck, ShieldQuestion, Clock, Star,
   Users, Home, SlidersHorizontal, X, ArrowRight, Sparkles, Cigarette, BookOpen,
@@ -8,9 +9,8 @@ import {
 } from "lucide-react";
 
 import { AC_VALUES, AC_FILTER_OPTIONS, normalizeAc, matchesAcFilter } from "./filters.mjs";
-import { ROLES, CATEGORIES, normalizeRole, normalizePersona, roleLabel, personaLabel, describeAccount, checkLoginMatch, navIdsForRole } from "./accounts.mjs";
+import { ROLES, CATEGORIES, normalizeRole, normalizePersona, roleLabel, personaLabel, describeAccount, navIdsForRole } from "./accounts.mjs";
 
-const sessionCache = { phone: null };
 const API_BASE = typeof window !== "undefined" && window.BASERA_API_URL
   ? window.BASERA_API_URL
   : typeof window !== "undefined" && !["localhost", "127.0.0.1"].includes(window.location.hostname)
@@ -24,44 +24,8 @@ const api = async (path, options = {}) => {
   return data;
 };
 
-/** Normalizes phone input so formatting differences never create duplicate accounts. */
-function normalizePhone(raw) {
-  const digits = String(raw || "").replace(/[^\d+]/g, "");
-  const stripped = digits.replace(/^0+/, "");
-  if (stripped.startsWith("+")) return stripped;
-  if (stripped.length === 10) return "+91" + stripped; // default to India country code
-  if (stripped.length > 10) return "+" + stripped;
-  return stripped;
-}
-function isValidPhone(raw) {
-  const n = normalizePhone(raw);
-  return /^\+\d{10,15}$/.test(n);
-}
-function maskPhone(phone) {
-  if (!phone) return "";
-  return phone.slice(0, -4).replace(/\d/g, "•") + phone.slice(-4);
-}
-
-/**
- * OTP delivery/verification is abstracted behind these two functions so a real
- * SMS provider (Twilio, MSG91, Firebase, etc.) can be wired in without touching
- * any UI code — just replace the bodies below with real API calls.
- * No production OTP is hardcoded: the code is generated fresh per request,
- * lives only in memory (never persisted to localStorage), and expires.
- */
-const OTP_RESEND_COOLDOWN_S = 30;
-async function sendOtpToPhone(phone, context) {
-  const data = await api("/auth/otp", { method: "POST", body: JSON.stringify({ phone, mode: context.mode, role: context.role, persona: context.persona }) });
-  return { code: data.demoCode || null, challenge: data.challenge || null, expiresAt: data.expiresAt };
-}
-async function verifyOtpWithBackend(session, enteredCode) {
-  if (!session) return { ok: false, reason: "No OTP was requested for this number." };
-  try {
-    const { mode, name, role, persona } = session.context;
-    const data = await api("/auth/verify", { method: "POST", body: JSON.stringify({ phone: session.phone, code: enteredCode, challenge: session.challenge, mode, name, role, persona }) });
-    try { localStorage.setItem("basera:token", data.token); } catch {}
-    return { ok: true, account: data.account };
-  } catch (error) { return { ok: false, reason: error.message }; }
+function readPendingAuth() {
+  try { return JSON.parse(localStorage.getItem("basera:pending-email-auth") || "null"); } catch { return null; }
 }
 
 /** Self-hosted persistence — survives refresh; no external artifact storage required. */
@@ -87,21 +51,6 @@ const baseraDb = {
   saveJson(k, v) {
     this.set(k, JSON.stringify(v));
   },
-  getAccounts() { return this.loadJson("data:accounts", {}); },
-  saveAccount(account) {
-    const accounts = this.getAccounts();
-    accounts[account.phone] = account;
-    this.saveJson("data:accounts", accounts);
-  },
-  getSessionPhone() {
-    if (sessionCache.phone) return sessionCache.phone;
-    return this.loadJson("session:phone", null);
-  },
-  setSessionPhone(phone) {
-    sessionCache.phone = phone || null;
-    if (phone) this.saveJson("session:phone", phone);
-    else this.remove("session:phone");
-  },
   loadProperties(seed) {
     return this.loadJson("data:properties", null) ?? seed;
   },
@@ -123,7 +72,6 @@ const baseraDb = {
       }
       keys.forEach((full) => localStorage.removeItem(full));
     } catch (e) {}
-    sessionCache.phone = null;
   },
 };
 
@@ -191,8 +139,8 @@ async function askClaude(prompt) {
 
 const SUBSCRIPTION_PLANS = {
   customer: [
-    { id: "tenant-monthly", name: "Tenant Access", price: 299, recurring: true, blurb: "Unlock the property map and contact owners directly — no broker." },
-    { id: "tenant-annual", name: "Tenant Annual", price: 2499, recurring: false, blurb: "Same map + direct-contact access — save ~30% vs monthly." },
+    { id: "tenant-monthly", name: "Tenant Access", price: 299, recurring: true, blurb: "Browse full room details across Basera." },
+    { id: "tenant-annual", name: "Tenant Annual", price: 2499, recurring: false, blurb: "Full room-detail access for a year." },
   ],
   lister: [
     { id: "owner-monthly", name: "Owner Lister", price: 499, recurring: true, blurb: "Publish listings, verification queue, and featured boost eligibility." },
@@ -228,22 +176,6 @@ function formatAreaSqft(value) {
   const n = Number(value);
   if (!value || Number.isNaN(n) || n <= 0) return null;
   return `${n.toLocaleString("en-IN")} sq ft`;
-}
-
-function parseGoogleMapsInput(raw) {
-  const text = raw.trim();
-  if (!text) return null;
-  const atMatch = text.match(/@(-?\d+\.?\d*),(-?\d+\.?\d*)/);
-  if (atMatch) return { lat: +atMatch[1], lng: +atMatch[2], label: text };
-  const qMatch = text.match(/[?&]q=(-?\d+\.?\d*),(-?\d+\.?\d*)/);
-  if (qMatch) return { lat: +qMatch[1], lng: +qMatch[2], label: text };
-  return { lat: null, lng: null, label: text, query: text };
-}
-
-function mapsEmbedSrc(loc) {
-  if (loc?.lat != null && loc?.lng != null) return `https://maps.google.com/maps?q=${loc.lat},${loc.lng}&z=16&output=embed`;
-  if (loc?.query) return `https://maps.google.com/maps?q=${encodeURIComponent(loc.query)}&z=15&output=embed`;
-  return null;
 }
 
 // ---------- Cities ----------
@@ -342,29 +274,6 @@ function matchScore(p, c) {
   return Math.round(s);
 }
 
-// Cover photos for the sample listings (owner-uploaded photos always take priority).
-const COVER_IMAGES = [
-  "https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=700&q=80",
-  "https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=700&q=80",
-  "https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?auto=format&fit=crop&w=700&q=80",
-  "https://images.unsplash.com/photo-1502005229762-ae1b460020e2?auto=format&fit=crop&w=700&q=80",
-  "https://images.unsplash.com/photo-1493809842364-78817add7ffb?auto=format&fit=crop&w=700&q=80",
-  "https://images.unsplash.com/photo-1536376072261-38c75010e6c9?auto=format&fit=crop&w=700&q=80",
-];
-function coverFor(p) {
-  if (p.photos?.[0]?.dataUrl) return p.photos[0].dataUrl;
-  if (p.img) return p.img;
-  if (SEED_PROPERTIES.some((sp) => sp.id === p.id)) return COVER_IMAGES[(p.id - 1) % COVER_IMAGES.length];
-  return null;
-}
-/** Image with a graceful icon fallback if the URL fails to load (offline, blocked, etc.). */
-function CardImage({ src, alt, className = "", iconSize = 22 }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => { setFailed(false); }, [src]);
-  if (!src || failed) return <Home size={iconSize} style={{ color: "var(--marigold)" }} />;
-  return <img src={src} alt={alt} className={`w-full h-full object-cover ${className}`} loading="lazy" onError={() => setFailed(true)} />;
-}
-
 // tilt sequence for the pinned-notice motif — deliberately irregular, not a repeating pattern
 const TILTS = [-1.4, 0.9, -0.6, 1.6, -1.1, 0.5];
 const tilt = (i) => `${TILTS[i % TILTS.length]}deg`;
@@ -440,17 +349,12 @@ function TornEdge({ color = "var(--paper)" }) {
   return <div style={{ height: 12, background: `radial-gradient(circle at 8px 0, transparent 7px, ${color} 7.2px)`, backgroundSize: "16px 12px", backgroundPosition: "-4px -6px" }} />;
 }
 
-const UPI_APPS = ["Google Pay", "PhonePe", "Paytm"];
-
 function PaymentModal({ info, onClose, onSuccess }) {
   const [step, setStep] = useState("form");
-  const [method, setMethod] = useState("upi");
-  const [app, setApp] = useState("Google Pay");
-  const [upiId, setUpiId] = useState("");
+  useEffect(() => { if (info) setStep("form"); }, [info]);
   if (!info) return null;
-  const canPay = info.amount === 0 || method === "card" || (method === "upi" && upiId.trim().includes("@"));
   return (
-    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-6" style={{ background: "rgba(20,26,34,0.6)" }} onClick={onClose}>
+    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-6" style={{ background: "rgba(20,26,34,0.6)" }} onClick={onClose}>
       <div className="w-full sm:max-w-sm overflow-hidden" style={{ background: "var(--paper)", borderRadius: 4, transform: "rotate(-0.4deg)", boxShadow: "0 20px 40px -10px rgba(0,0,0,0.4)" }} onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-4 flex items-center justify-between" style={{ background: "var(--panel)" }}>
           <span className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider" style={{ color: "var(--panel-text)" }}><CreditCard size={15} /> Basera receipt</span>
@@ -462,43 +366,14 @@ function PaymentModal({ info, onClose, onSuccess }) {
             <>
               <p className="text-sm font-medium mt-1" style={{ color: "var(--ink)" }}>{info.label}</p>
               <p className="font-mono text-3xl font-bold mt-1" style={{ color: "var(--ink)" }}>₹{info.amount.toLocaleString("en-IN")}{info.recurring && <span className="text-sm font-normal">/mo</span>}</p>
-              {info.amount === 0 ? (
-                <p className="text-xs mt-2 font-mono" style={{ color: "var(--sage)" }}>PARTNER DISCOUNT — NOTHING TO PAY</p>
-              ) : (
-                <>
-                  <div className="flex gap-2 mt-4">
-                    <button onClick={() => setMethod("upi")} className="flex-1 text-xs font-mono font-bold uppercase py-2" style={{ background: method === "upi" ? "var(--ink)" : "var(--kraft)", color: method === "upi" ? "var(--kraft)" : "var(--ink)" }}>UPI</button>
-                    <button onClick={() => setMethod("card")} className="flex-1 text-xs font-mono font-bold uppercase py-2" style={{ background: method === "card" ? "var(--ink)" : "var(--kraft)", color: method === "card" ? "var(--kraft)" : "var(--ink)" }}>Card</button>
-                  </div>
-                  {method === "upi" ? (
-                    <div className="mt-3 space-y-2">
-                      <div className="flex gap-2">
-                        {UPI_APPS.map((a) => (
-                          <button key={a} onClick={() => setApp(a)} className="flex-1 text-[11px] font-mono font-bold py-1.5" style={{ border: app === a ? "1.5px solid var(--marigold)" : "1px solid color-mix(in srgb, var(--ink) 20%, transparent)", color: "var(--ink)", background: app === a ? "color-mix(in srgb, var(--marigold) 15%, transparent)" : "transparent" }}>{a}</button>
-                        ))}
-                      </div>
-                      <input placeholder="yourname@okhdfcbank" value={upiId} onChange={(e) => setUpiId(e.target.value)} className="w-full text-sm px-3 py-2 font-mono" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
-                      <p className="text-[11px] font-mono" style={{ color: "color-mix(in srgb, var(--ink) 45%, transparent)" }}>Enter your UPI ID, or open {app} to scan &amp; pay (demo).</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-2 mt-3">
-                      <input placeholder="Card number (demo)" defaultValue="4242 4242 4242 4242" className="w-full text-sm px-3 py-2 font-mono" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
-                      <div className="flex gap-2">
-                        <input placeholder="MM/YY" defaultValue="12/28" className="w-1/2 text-sm px-3 py-2 font-mono" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
-                        <input placeholder="CVV" defaultValue="123" className="w-1/2 text-sm px-3 py-2 font-mono" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-              <button onClick={() => setStep("success")} disabled={!canPay} className="w-full mt-4 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)", borderRadius: 3 }}>{info.amount === 0 ? "Confirm — ₹0" : method === "upi" ? `Pay ₹${info.amount.toLocaleString("en-IN")} via UPI` : `Pay ₹${info.amount.toLocaleString("en-IN")}`}</button>
-              <p className="text-[11px] text-center mt-3" style={{ color: "color-mix(in srgb, var(--ink) 45%, transparent)" }}>Demo checkout — no real payment is processed.</p>
+              <p className="text-xs mt-3 p-3" style={{ background: "var(--kraft)", color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>{info.amount === 0 ? "No payment is due for this demo." : "Payment gateway will be connected later. This demo does not take or process payment details."}</p>
+              <button onClick={() => setStep("success")} className="w-full mt-4 py-2.5 text-sm font-bold uppercase tracking-wide" style={{ background: "var(--marigold)", color: "var(--ink)", borderRadius: 3 }}>{info.amount === 0 ? "Continue demo" : "Continue without payment"}</button>
             </>
           ) : (
             <div className="text-center py-3">
-              <Stamp color="var(--sage)" rotate={-8} style={{ fontSize: 13, padding: "6px 14px", borderWidth: 2 }}><CheckCircle2 size={16} /> Paid</Stamp>
-              <p className="mt-4" style={{ color: "var(--ink)", fontFamily: "'Big Shoulders Display', sans-serif", fontSize: 26, fontWeight: 700, textTransform: "uppercase" }}>Payment received</p>
-              <p className="text-sm mt-1" style={{ color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>{info.successText}</p>
+              <Stamp color="var(--marigold)" rotate={-8} style={{ fontSize: 13, padding: "6px 14px", borderWidth: 2 }}><CheckCircle2 size={16} /> Demo</Stamp>
+              <p className="mt-4" style={{ color: "var(--ink)", fontFamily: "'Big Shoulders Display', sans-serif", fontSize: 26, fontWeight: 700, textTransform: "uppercase" }}>Demo checkout complete</p>
+              <p className="text-sm mt-1" style={{ color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>No real payment has been processed. {info.successText}</p>
               <button onClick={() => { onSuccess(); onClose(); }} className="w-full mt-5 py-2.5 text-sm font-bold uppercase tracking-wide" style={{ background: "var(--panel)", color: "var(--panel-text)", borderRadius: 3 }}>Done</button>
             </div>
           )}
@@ -508,7 +383,7 @@ function PaymentModal({ info, onClose, onSuccess }) {
   );
 }
 
-function AgreementModal({ property, studentName, setStudentName, onClose, onSigned }) {
+function AgreementModal({ property, studentName, setStudentName, onClose, onDownloaded }) {
   const [agreed, setAgreed] = useState(false);
   if (!property) return null;
   const today = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
@@ -524,28 +399,29 @@ Room type: ${property.type}
 Terms (illustrative only):
 1. This document confirms intent to reserve the above room and is not a legal lease.
 2. A formal rental agreement should be signed directly with the property owner before move-in.
-3. The reservation token paid via Basera is refundable per the platform's cancellation policy.
+3. This demo checkout does not collect a reservation token or confirm a booking.
 
-Signed electronically by ${studentName || "the renter"} on ${today}.`;
+This is an unsigned, non-binding demo summary generated on ${today}.`;
   function download() {
     const blob = new Blob([text], { type: "text/plain" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = url; a.download = `${property.title.replace(/\s+/g, "-")}-agreement.txt`; a.click();
+    a.href = url; a.download = `${property.title.replace(/\s+/g, "-")}-reservation-summary.txt`; a.click();
     URL.revokeObjectURL(url);
   }
   return (
     <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-6" style={{ background: "rgba(20,26,34,0.6)" }} onClick={onClose}>
       <div className="w-full sm:max-w-md overflow-hidden max-h-[90vh] flex flex-col" style={{ background: "var(--paper)", borderRadius: 4, boxShadow: "0 20px 40px -10px rgba(0,0,0,0.4)" }} onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-4 flex items-center justify-between flex-shrink-0" style={{ background: "var(--panel)" }}>
-          <span className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider" style={{ color: "var(--panel-text)" }}><FileText size={15} /> Digital agreement</span>
+          <span className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider" style={{ color: "var(--panel-text)" }}><FileText size={15} /> Reservation summary · demo</span>
           <button onClick={onClose}><X size={18} style={{ color: "var(--panel-text)" }} /></button>
         </div>
         <div className="p-5 overflow-y-auto">
           <input placeholder="Your full name" value={studentName} onChange={(e) => setStudentName(e.target.value)} className="w-full text-sm px-3 py-2 mb-3" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
           <pre className="text-xs whitespace-pre-wrap p-3 font-mono" style={{ background: "var(--kraft)", color: "var(--ink)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>{text}</pre>
-          <label className="flex items-center gap-2 text-sm mt-3"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> I confirm the details above are accurate</label>
-          <button disabled={!agreed || !studentName} onClick={() => { download(); onSigned(); onClose(); }} className="w-full mt-4 flex items-center justify-center gap-2 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)", borderRadius: 3 }}><Download size={15} /> Sign &amp; download</button>
+          <p className="text-xs mt-3" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>This is not a rental contract or proof of payment. A real rental agreement needs complete terms and review for the property’s location.</p>
+          <label className="flex items-center gap-2 text-sm mt-3"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> I understand this is an unsigned demo summary, not a rental contract</label>
+          <button disabled={!agreed || !studentName} onClick={() => { download(); onDownloaded(); onClose(); }} className="w-full mt-4 flex items-center justify-center gap-2 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)", borderRadius: 3 }}><Download size={15} /> Download demo summary</button>
         </div>
       </div>
     </div>
@@ -564,23 +440,16 @@ function SectionTitle({ children, sub }) {
   );
 }
 
-function GoogleLocationPicker({ value, onChange, label = "Pin on Google Maps" }) {
+function ListingLocationField({ value, onChange, label = "Area or nearby landmark (optional)" }) {
   const [draft, setDraft] = useState(value?.label || "");
   useEffect(() => { setDraft(value?.label || ""); }, [value?.label]);
-  const embed = mapsEmbedSrc(value);
   return (
     <div className="space-y-2">
       <label className="text-xs font-mono uppercase tracking-wide" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>{label}</label>
-      <p className="text-[11px]" style={{ color: "color-mix(in srgb, var(--ink) 45%, transparent)" }}>Paste a Google Maps link, coordinates, or street address — we store it with your listing.</p>
+      <p className="text-[11px]" style={{ color: "color-mix(in srgb, var(--ink) 45%, transparent)" }}>Use a neighborhood or public landmark; exact addresses are not needed for the listing.</p>
       <div className="flex gap-2 flex-wrap">
-        <input placeholder="https://maps.app.goo.gl/... or Kamla Nagar, Delhi" value={draft} onChange={(e) => setDraft(e.target.value)} className="flex-1 min-w-[200px] text-sm px-3 py-2 font-mono" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
-        <button type="button" onClick={() => onChange(parseGoogleMapsInput(draft))} className="px-4 py-2 text-xs font-bold uppercase" style={{ background: "var(--marigold)", color: "var(--ink)" }}>Set location</button>
+        <input placeholder="Kamla Nagar, near Delhi University" value={draft} onChange={(e) => { setDraft(e.target.value); onChange({ label: e.target.value.trim() }); }} className="flex-1 min-w-[200px] text-sm px-3 py-2 font-mono" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
       </div>
-      {embed && (
-        <div className="overflow-hidden" style={{ border: "1px solid color-mix(in srgb, var(--ink) 15%, transparent)", borderRadius: 4 }}>
-          <iframe title="Property location" src={embed} width="100%" height={200} style={{ border: 0 }} loading="lazy" referrerPolicy="no-referrer-when-downgrade" />
-        </div>
-      )}
     </div>
   );
 }
@@ -602,8 +471,8 @@ function ChoiceCard({ selected, onClick, icon: Icon, title, blurb, name }) {
 
 function AuthPortal({
   darkMode, setDarkMode, authMode, setAuthMode, authRole, setAuthRole, authPersona, setAuthPersona,
-  authForm, setAuthForm, authError, authBusy, authStep,
-  onSendOtp, onVerifyOtp, onChangeNumber, resendCooldown, devOtpHint,
+  authForm, setAuthForm, authError, authBusy, authStep, authSetupError,
+  onSendEmail, onCheckEmail, onChangeEmail, resendCooldown,
 }) {
   const roleIcon = { customer: Users, lister: Building2 };
   const catIcon = { student: BookOpen, professional: Briefcase };
@@ -617,10 +486,10 @@ function AuthPortal({
       <Notice i={2} className="w-full max-w-lg p-6" style={{ transform: "rotate(-0.4deg)" }}>
         <p className="font-mono text-[11px] uppercase tracking-[0.2em] mb-1" style={{ color: "var(--marigold)" }}>Basera accounts</p>
         <h2 style={{ ...HEAD, fontSize: 30, color: "var(--ink)" }}>
-          {authStep === "otp" ? "Verify your number" : isLogin ? "Log in" : "Create account"}
+          {authStep === "email-sent" ? "Check your email" : isLogin ? "Log in" : "Create account"}
         </h2>
 
-        {authStep === "phone" && (
+        {authStep === "email" && (
           <>
             <div className="flex mt-4" role="tablist" aria-label="Log in or sign up" style={{ border: "1px solid color-mix(in srgb, var(--ink) 20%, transparent)", borderRadius: 6, overflow: "hidden" }}>
               {[{ id: "login", label: "Log in" }, { id: "signup", label: "Sign up" }].map(({ id, label }) => (
@@ -642,39 +511,34 @@ function AuthPortal({
               ))}
             </div>
 
-            <p className="text-[11px] font-mono uppercase tracking-wide mt-5 mb-1" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>3 &middot; Your number</p>
+            <p className="text-[11px] font-mono uppercase tracking-wide mt-5 mb-1" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>3 &middot; Your email</p>
             <p className="text-xs mb-2" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>
-              {isLogin ? "Demo access: enter a valid mobile number and your account type." : "Create a demo profile on this device with a valid mobile number."}
+              {isLogin ? "We’ll email you a secure sign-in link." : "We’ll email you a link to verify your address and create your account."}
             </p>
             <div className="space-y-3">
               {!isLogin && (
                 <input placeholder="Full name" value={authForm.name} onChange={(e) => setAuthForm((f) => ({ ...f, name: e.target.value }))} className="w-full text-sm px-3 py-2" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
               )}
-              <input type="tel" inputMode="tel" autoComplete="tel" placeholder="Phone number (e.g. 98765 43210)" value={authForm.phone} onChange={(e) => setAuthForm((f) => ({ ...f, phone: e.target.value }))} className="w-full text-sm px-3 py-2 font-mono" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
+              <input type="email" inputMode="email" autoComplete="email" placeholder="you@example.com" value={authForm.email} onChange={(e) => setAuthForm((f) => ({ ...f, email: e.target.value }))} className="w-full text-sm px-3 py-2 font-mono" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
+              {authSetupError && <p role="alert" className="text-sm" style={{ color: "var(--stamp)" }}>{authSetupError}</p>}
               {authError && <p role="alert" className="text-sm" style={{ color: "var(--stamp)" }}>{authError}</p>}
-              <button type="button" disabled={authBusy} onClick={onSendOtp} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50 flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "#1E2A38" }}>{authBusy ? <Loader2 size={16} className="spin" /> : <LogIn size={16} />} Continue as {roleLabel(authRole)} / {personaLabel(authPersona)}</button>
+              <button type="button" disabled={authBusy || !!authSetupError} onClick={onSendEmail} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50 flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "#1E2A38" }}>{authBusy ? <Loader2 size={16} className="spin" /> : <LogIn size={16} />} Continue as {roleLabel(authRole)} / {personaLabel(authPersona)}</button>
             </div>
           </>
         )}
 
-        {authStep === "otp" && (
+        {authStep === "email-sent" && (
           <>
             <p className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase mt-3 px-2 py-1" style={{ background: "color-mix(in srgb, var(--marigold) 16%, transparent)", color: "var(--ink)", borderRadius: 4 }}>{isLogin ? "Logging in as" : "Signing up as"} {describeAccount({ role: authRole, persona: authPersona })}</p>
-            <p className="text-sm mt-2" style={{ color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>Enter the 6-digit code sent to <span className="font-mono font-bold">{authForm.phone}</span>.</p>
+            <p className="text-sm mt-3" style={{ color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>We sent a secure sign-in link to <span className="font-mono font-bold">{authForm.email}</span>. Open it in this browser to continue. If it doesn’t arrive, check spam and confirm you used the right email.</p>
             <div className="space-y-3 mt-5">
-              <input type="text" inputMode="numeric" pattern="\d*" maxLength={6} autoFocus placeholder="••••••" value={authForm.otp} onChange={(e) => setAuthForm((f) => ({ ...f, otp: e.target.value.replace(/\D/g, "").slice(0, 6) }))} className="w-full text-center text-2xl tracking-[0.5em] font-mono px-3 py-3" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
               {authError && <p role="alert" className="text-sm" style={{ color: "var(--stamp)" }}>{authError}</p>}
-              <button type="button" disabled={authBusy || authForm.otp.length !== 6} onClick={onVerifyOtp} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50 flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "#1E2A38" }}>{authBusy ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />} Verify &amp; continue</button>
+              <button type="button" disabled={authBusy} onClick={onCheckEmail} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50 flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "#1E2A38" }}>{authBusy ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />} I opened the link</button>
               <div className="flex items-center justify-between text-xs font-mono">
-                <button type="button" onClick={onChangeNumber} className="underline" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Change number / type</button>
-                <button type="button" disabled={resendCooldown > 0 || authBusy} onClick={onSendOtp} className="underline disabled:no-underline disabled:opacity-50" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>{resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend OTP"}</button>
+                <button type="button" onClick={onChangeEmail} className="underline" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Change email / type</button>
+                <button type="button" disabled={resendCooldown > 0 || authBusy} onClick={onSendEmail} className="underline disabled:no-underline disabled:opacity-50" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>{resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend link"}</button>
               </div>
             </div>
-            {devOtpHint && (
-              <p className="text-[11px] mt-4 font-mono px-2.5 py-2" style={{ background: "var(--kraft)", color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>
-                Demo mode — no SMS provider is connected, so we can't text you. Your code: <span className="font-bold">{devOtpHint}</span> (a real deployment would send this by SMS and never show it here).
-              </p>
-            )}
           </>
         )}
       </Notice>
@@ -686,7 +550,7 @@ function SubscriptionGate({ darkMode, currentUser, subscription, plans, subBusy,
   return (
     <div className="basera-app min-h-screen px-6 py-10" data-theme={darkMode ? "dark" : "light"} style={{ background: "var(--kraft)", color: "var(--ink)", fontFamily: "Inter, sans-serif" }}>
       <div className="max-w-2xl mx-auto">
-        <SectionTitle sub={`Hi ${currentUser.name} — your ${currentUser.role === "lister" ? "owner" : "tenant"} subscription is inactive. Choose a plan to continue (saved to your account in our database).`}>Activate subscription</SectionTitle>
+        <SectionTitle sub={`Hi ${currentUser.name} — your ${currentUser.role === "lister" ? "owner" : "tenant"} subscription is inactive. Choose a plan to continue. Demo access is saved in this browser.`}>Activate subscription</SectionTitle>
         <div className="grid sm:grid-cols-2 gap-5">
           {plans.map((plan, i) => (
             <Notice key={plan.id} i={i} className="p-5 flex flex-col">
@@ -703,31 +567,28 @@ function SubscriptionGate({ darkMode, currentUser, subscription, plans, subBusy,
   );
 }
 
-// Popup shown when a non-subscribed tenant tries to open the property map / direct
-// owner contact. Distinct from SubscriptionGate (which fully blocks owners from
-// publishing) — this is a dismissible modal, browsing continues either way.
-function MapSubscribeModal({ open, onClose, plans, subBusy, onActivate }) {
+function SiteSubscriptionModal({ open, onClose, plans, subBusy, onActivate }) {
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-0 sm:p-6" style={{ background: "rgba(20,26,34,0.6)" }} onClick={onClose}>
       <div className="w-full sm:max-w-md overflow-hidden" style={{ background: "var(--paper)", borderRadius: 4, boxShadow: "0 20px 40px -10px rgba(0,0,0,0.4)" }} onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-4 flex items-center justify-between" style={{ background: "var(--panel)" }}>
-          <span className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider" style={{ color: "var(--panel-text)" }}><Navigation size={15} /> Unlock property maps</span>
+          <span className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider" style={{ color: "var(--panel-text)" }}><CreditCard size={15} /> Basera site access</span>
           <button onClick={onClose} aria-label="Close"><X size={18} style={{ color: "var(--panel-text)" }} /></button>
         </div>
         <div className="p-5">
-          <p className="text-sm" style={{ color: "color-mix(in srgb, var(--ink) 75%, transparent)" }}>See the exact property/society location on the map and connect directly with the owner. No broker — direct owner contact.</p>
+          <p className="text-sm" style={{ color: "color-mix(in srgb, var(--ink) 75%, transparent)" }}>Choose a site subscription to open full room details. Access applies across the site for this account.</p>
           <div className="grid sm:grid-cols-2 gap-3 mt-4">
             {plans.map((plan, i) => (
               <Notice key={plan.id} i={i} className="p-4 flex flex-col">
                 <p style={{ ...HEAD, fontSize: 17 }}>{plan.name}</p>
                 <p className="font-mono text-xl font-bold mt-1.5" style={{ color: "var(--ink)" }}>₹{plan.price.toLocaleString("en-IN")}{plan.recurring ? <span className="text-xs font-normal">/mo</span> : <span className="text-xs font-normal">/yr</span>}</p>
                 <p className="text-xs mt-1.5 flex-1" style={{ color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>{plan.blurb}</p>
-                <button type="button" disabled={subBusy} onClick={() => onActivate(plan)} className="w-full mt-3 py-2 text-xs font-bold uppercase disabled:opacity-50" style={{ background: "var(--marigold)", color: "var(--ink)" }}>{subBusy ? "Saving…" : "Subscribe & unlock"}</button>
+                <button type="button" disabled={subBusy} onClick={() => onActivate(plan)} className="w-full mt-3 py-2 text-xs font-bold uppercase disabled:opacity-50" style={{ background: "var(--marigold)", color: "var(--ink)" }}>{subBusy ? "Opening checkout…" : "Continue to checkout"}</button>
               </Notice>
             ))}
           </div>
-          <button type="button" onClick={onClose} className="w-full mt-4 text-xs font-mono underline" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Continue with estimated location</button>
+          <button type="button" onClick={onClose} className="w-full mt-4 text-xs font-mono underline" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Back to listings</button>
         </div>
       </div>
     </div>
@@ -837,24 +698,25 @@ export default function BaseraApp() {
   function toggleFavorite(id) { setFavorites((f) => (f.includes(id) ? f.filter((x) => x !== id) : [...f, id])); }
 
 
-  // ---- auth (phone + OTP) + subscription (mock "database" via window.storage, shared across users of this artifact) ----
+  // ---- Supabase email auth + app subscription state ----
   const [authChecked, setAuthChecked] = useState(false);
-  const [currentUser, setCurrentUser] = useState(null); // { phone, name, role, persona }
+  const [currentUser, setCurrentUser] = useState(null); // { email, name, role, persona }
+  const [supabaseClient, setSupabaseClient] = useState(null);
+  const [authSetupError, setAuthSetupError] = useState("");
   // Category (student | professional) is fixed by the account — it is chosen at sign-up, not toggled in the UI.
   const persona = normalizePersona(currentUser?.persona);
   const isOwner = normalizeRole(currentUser?.role) === "lister";
-  const [authMode, setAuthMode] = useState("login"); // 'login' | 'signup'
-  const [authRole, setAuthRole] = useState("customer"); // 'customer' (tenant) | 'lister' (owner)
-  const [authPersona, setAuthPersona] = useState("student"); // 'student' | 'professional'
-  const [authStep, setAuthStep] = useState("phone"); // 'phone' | 'otp'
-  const [authForm, setAuthForm] = useState({ name: "", phone: "", otp: "" });
+  const [authMode, setAuthMode] = useState(() => readPendingAuth()?.mode || "login");
+  const [authRole, setAuthRole] = useState(() => readPendingAuth()?.role || "customer");
+  const [authPersona, setAuthPersona] = useState(() => readPendingAuth()?.persona || "student");
+  const [authStep, setAuthStep] = useState(() => readPendingAuth()?.step || "email");
+  const [authForm, setAuthForm] = useState(() => ({ name: readPendingAuth()?.name || "", email: readPendingAuth()?.email || "" }));
   const [authError, setAuthError] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [subscription, setSubscription] = useState(null); // { active, plan, price }
   const [subBusy, setSubBusy] = useState(false);
-  const [otpSession, setOtpSession] = useState(null); // { phone, code, expiresAt, attempts } — memory only, never persisted
   const [resendCooldown, setResendCooldown] = useState(0);
-  const [devOtpHint, setDevOtpHint] = useState("");
+  useEffect(() => { if (currentUser?.id && subscription) baseraDb.saveJson(`subscription:${currentUser.id}`, subscription); }, [currentUser?.id, subscription]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return;
@@ -863,82 +725,103 @@ export default function BaseraApp() {
   }, [resendCooldown]);
 
   useEffect(() => {
-    const phone = baseraDb.getSessionPhone();
-    const account = phone ? baseraDb.getAccounts()[phone] : null;
-    if (account) {
-      setCurrentUser({ phone: account.phone, name: account.name, role: normalizeRole(account.role), persona: normalizePersona(account.persona) });
-      setSubscription({ active: !!account.subscriptionActive, plan: account.plan || null });
+    try { localStorage.removeItem("basera:token"); } catch {}
+    let active = true;
+    let authSubscription;
+    const acceptUser = (user, client) => {
+      if (!user) { setCurrentUser(null); setSubscription(null); return; }
+      const metadata = user.user_metadata || {};
+      const role = normalizeRole(metadata.basera_role);
+      const userPersona = normalizePersona(metadata.basera_persona);
+      const pending = readPendingAuth();
+      if (pending?.email?.toLowerCase() === user.email?.toLowerCase() && (role !== normalizeRole(pending.role) || userPersona !== normalizePersona(pending.persona))) {
+        setAuthError(`This email is registered as ${describeAccount({ role, persona: userPersona })}. Choose that account type to log in.`);
+        setTimeout(() => client.auth.signOut(), 0);
+        return;
+      }
+      try { localStorage.removeItem("basera:pending-email-auth"); localStorage.removeItem("basera:token"); } catch {}
+      setAuthMode("login");
+      setAuthRole(role);
+      setAuthPersona(userPersona);
+      setAuthStep("email");
+      setAuthForm({ name: "", email: "" });
+      setAuthError("");
+      setCurrentUser({ id: user.id, email: user.email, name: metadata.full_name || user.email?.split("@")[0] || "Basera member", role, persona: userPersona });
+      setSubscription(baseraDb.loadJson(`subscription:${user.id}`, { active: false, plan: null }));
+    };
+    async function initializeAuth() {
+      try {
+        const response = await fetch(`${API_BASE}/auth-config`, { cache: "no-store" });
+        const config = await response.json().catch(() => ({}));
+        if (!response.ok || !config.supabaseUrl || !config.supabaseAnonKey) throw new Error(config.error || "Supabase email sign-in is not configured yet.");
+        const client = createClient(config.supabaseUrl, config.supabaseAnonKey, {
+          auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+        });
+        if (!active) return;
+        setSupabaseClient(client);
+        const { data } = client.auth.onAuthStateChange((_event, session) => acceptUser(session?.user, client));
+        authSubscription = data.subscription;
+        const { data: sessionData, error } = await client.auth.getSession();
+        if (error) throw error;
+        if (sessionData.session?.user) acceptUser(sessionData.session.user, client);
+      } catch (error) {
+        if (active) setAuthSetupError(error.message || "Email sign-in could not be initialized.");
+      } finally {
+        if (active) setAuthChecked(true);
+      }
     }
-    setAuthChecked(true);
+    initializeAuth();
+    return () => { active = false; authSubscription?.unsubscribe(); };
   }, []);
 
-  // Demo authorization is local: validate the mobile number and save a profile in this browser.
-  async function handleSendOtp() {
+  async function handleSendEmail() {
     setAuthError(""); setAuthBusy(true);
-    const phone = normalizePhone(authForm.phone);
-    if (!isValidPhone(authForm.phone)) { setAuthError("Enter a valid phone number."); setAuthBusy(false); return; }
+    const email = authForm.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setAuthError("Enter a valid email address."); setAuthBusy(false); return; }
     if (authMode === "signup" && !authForm.name.trim()) { setAuthError("Enter your name."); setAuthBusy(false); return; }
-    const existing = baseraDb.getAccounts()[phone];
-    if (authMode === "login" && existing) {
-      const match = checkLoginMatch(existing, authRole, authPersona);
-      if (!match.ok) { setAuthError(match.reason); setAuthBusy(false); return; }
-    }
-    const account = authMode === "login" && existing ? existing : {
-      phone, name: authForm.name.trim() || "Demo user", role: authRole, persona: authPersona,
-      subscriptionActive: false, plan: null,
+    if (!supabaseClient) { setAuthError("Email sign-in is not configured yet."); setAuthBusy(false); return; }
+    const pending = { email, name: authForm.name.trim(), mode: authMode, role: authRole, persona: authPersona, step: "email-sent" };
+    try { localStorage.setItem("basera:pending-email-auth", JSON.stringify(pending)); } catch {}
+    const options = {
+      shouldCreateUser: authMode === "signup",
+      emailRedirectTo: window.location.origin,
+      ...(authMode === "signup" ? { data: { full_name: pending.name, basera_role: authRole, basera_persona: authPersona } } : {}),
     };
-    baseraDb.saveAccount(account);
-    baseraDb.setSessionPhone(phone);
-    try { localStorage.removeItem("basera:token"); } catch {}
-    setCurrentUser({ phone, name: account.name, role: normalizeRole(account.role), persona: normalizePersona(account.persona) });
-    setSubscription({ active: !!account.subscriptionActive, plan: account.plan || null });
-    setAuthBusy(false);
-  }
-
-  // Step 2: verify the code server-side (simulated), then create or log into the account.
-  async function handleVerifyOtp() {
-    setAuthError(""); setAuthBusy(true);
-    const result = await verifyOtpWithBackend(otpSession, authForm.otp.trim());
-    if (!result.ok) {
-      setOtpSession((s) => (s ? { ...s, attempts: s.attempts + 1 } : s));
-      setAuthError(result.reason);
+    let error;
+    try {
+      ({ error } = await supabaseClient.auth.signInWithOtp({ email, options }));
+    } catch (requestError) {
+      error = requestError;
+    }
+    if (error) {
+      setAuthError(error.message || "We couldn't send the sign-in email. Try again shortly.");
       setAuthBusy(false);
       return;
     }
-    const phone = otpSession.phone;
-    const existing = result.account;
-    if (authMode === "signup") {
-      const acc = { name: authForm.name.trim(), phone, phoneVerified: true, role: authRole, persona: authPersona, subscriptionActive: false, plan: null };
-      // The API creates the account after verifying the OTP.
-      baseraDb.setSessionPhone(phone);
-      setCurrentUser({ phone, name: acc.name, role: acc.role, persona: acc.persona });
-      setSubscription({ active: false, plan: null });
-    } else {
-      const match = checkLoginMatch(existing, authRole, authPersona);
-      if (!match.ok) { setAuthError(match.reason); setAuthBusy(false); return; }
-      baseraDb.setSessionPhone(phone);
-      setCurrentUser({ phone, name: existing.name, role: normalizeRole(existing.role), persona: normalizePersona(existing.persona) });
-      setSubscription({ active: !!existing.subscriptionActive, plan: existing.plan || null });
-    }
-    setOtpSession(null);
-    setDevOtpHint("");
-    setAuthStep("phone");
-    setAuthForm({ name: "", phone: "", otp: "" });
+    setAuthForm({ name: pending.name, email });
+    setAuthStep("email-sent");
+    setResendCooldown(30);
     setAuthBusy(false);
   }
 
-  function handleChangeNumber() {
-    setOtpSession(null);
-    setDevOtpHint("");
-    setAuthError("");
-    setResendCooldown(0);
-    setAuthStep("phone");
-    setAuthForm((f) => ({ ...f, otp: "" }));
+  async function handleCheckEmail() {
+    setAuthError(""); setAuthBusy(true);
+    try {
+      const { data, error } = await supabaseClient.auth.getSession();
+      if (error) setAuthError(error.message);
+      else if (data.session?.user) setAuthError("");
+      else setAuthError("The link hasn’t been confirmed in this browser yet. Open the latest email link, then check again.");
+    } catch (error) {
+      setAuthError(error.message || "Couldn't check the sign-in session. Try again.");
+    }
+    setAuthBusy(false);
   }
 
-  async function refreshSubscriptionFromDb() {
-    if (!currentUser?.phone) return;
-    try { const { account } = await api("/me"); setSubscription({ active: !!account.subscriptionActive, plan: account.plan || null }); } catch {}
+  function handleChangeEmail() {
+    try { localStorage.removeItem("basera:pending-email-auth"); } catch {}
+    setAuthError("");
+    setResendCooldown(0);
+    setAuthStep("email");
   }
 
   function requestNearby() {
@@ -951,40 +834,57 @@ export default function BaseraApp() {
     );
   }
 
-  function logout() {
-    try { localStorage.removeItem("basera:token"); } catch {}
-    baseraDb.setSessionPhone(null);
+  async function logout() {
+    try { localStorage.removeItem("basera:pending-email-auth"); localStorage.removeItem("basera:token"); } catch {}
+    try { await supabaseClient?.auth.signOut(); } catch {}
     setCurrentUser(null);
     setSubscription(null);
-    setAuthForm({ name: "", phone: "", otp: "" });
-    setAuthStep("phone");
+    setAuthForm({ name: "", email: "" });
+    setAuthStep("email");
     setAuthMode("login");
     setAuthRole("customer");
     setAuthPersona("student");
-    setOtpSession(null);
-    setDevOtpHint("");
     setResendCooldown(0);
     setAuthError("");
     setTab("properties");
   }
 
-  async function activateSubscription(plan) {
+  function activateSubscription(plan) {
     setSubBusy(true);
-    try { await api("/subscription", { method: "POST", body: JSON.stringify({ plan: plan.name, price: plan.price }) }); setSubscription({ active: true, plan: plan.name }); }
-    catch (error) { setAuthError(error.message); }
-    finally { setSubBusy(false); }
+    setPayment({
+      label: `Basera site subscription — ${plan.name}`,
+      amount: plan.price,
+      recurring: plan.recurring,
+      successText: "Demo checkout only. No real payment has been processed.",
+      onDone: () => {
+        setSubscription({ active: true, plan: plan.name });
+        if (listingAfterSubscription) setSelected(listingAfterSubscription);
+        setListingAfterSubscription(null);
+        setSubscriptionPromptOpen(false);
+      },
+    });
+    setSubBusy(false);
   }
 
-  const [properties, setProperties] = useState(() => baseraDb.loadProperties(SEED_PROPERTIES).map((p) => (p.ac === undefined && SEED_PROPERTIES.find((sp) => sp.id === p.id)?.ac ? { ...p, ac: SEED_PROPERTIES.find((sp) => sp.id === p.id).ac } : p)));
-  useEffect(() => { baseraDb.saveProperties(properties); }, [properties]); // listings (incl. owner photos) survive refresh
-  useEffect(() => { api("/properties").then(({ properties: remote }) => { if (remote?.length) setProperties(remote); }).catch(() => {}); }, []);
+  const [properties, setProperties] = useState(() => baseraDb.loadProperties(SEED_PROPERTIES).map((p) => { const { photos, img, ...listing } = p; return { ...listing, ...(listing.ac === undefined && SEED_PROPERTIES.find((sp) => sp.id === p.id)?.ac ? { ac: SEED_PROPERTIES.find((sp) => sp.id === p.id).ac } : {}) }; }));
+  useEffect(() => { baseraDb.saveProperties(properties); }, [properties]); // listing records persist without image payloads
+  useEffect(() => { api("/properties").then(({ properties: remote }) => { if (remote?.length) setProperties(remote.map(({ photos, img, ...listing }) => listing)); }).catch(() => {}); }, []);
   const [filters, setFilters] = useState({ area: "All", type: "All", gender: "Any", maxRent: 22000, verifiedOnly: false, wfhOnly: false, ac: "Any", query: "", savedOnly: false });
   const [selected, setSelected] = useState(null);
-  const [galleryIndex, setGalleryIndex] = useState(0);
-  const [mapPaywallOpen, setMapPaywallOpen] = useState(false);
-  useEffect(() => { setGalleryIndex(0); setMapPaywallOpen(false); }, [selected?.id]);
+  const [subscriptionPromptOpen, setSubscriptionPromptOpen] = useState(false);
+  const [listingAfterSubscription, setListingAfterSubscription] = useState(null);
+  function openListing(property) {
+    if (subscription?.active) setSelected(property);
+    else { setListingAfterSubscription(property); setSubscriptionPromptOpen(true); }
+  }
   const [reviewDraft, setReviewDraft] = useState({ rating: 0, text: "" });
-  const [reserved, setReserved] = useState({});
+  const [reservationRecords, setReservationRecords] = useState(() => baseraDb.loadJson("data:reservations", {}));
+  const reserved = reservationRecords[currentUser?.id] || {};
+  useEffect(() => { baseraDb.saveJson("data:reservations", reservationRecords); }, [reservationRecords]);
+  function markReserved(propertyId) {
+    if (!currentUser?.id) return;
+    setReservationRecords((records) => ({ ...records, [currentUser.id]: { ...(records[currentUser.id] || {}), [propertyId]: true } }));
+  }
   const [payment, setPayment] = useState(null);
 
   const [profile, setProfile] = useState({ area: "Kamla Nagar", budget: 9000, gender: "Female", food: "Veg", sleep: "Early bird", clean: "Very tidy", smoking: "No", study: "Quiet focus" });
@@ -994,41 +894,8 @@ export default function BaseraApp() {
   const [listStep, setListStep] = useState("form");
   const [newListing, setNewListing] = useState({
     title: "", area: "Kamla Nagar", rent: 9000, type: "2-sharing", gender: "Any", tenantFor: ["students", "professionals"], food: false, wifi: false, notes: "", location: null,
-    ac: "", bhk: "Not specified", dimensionValue: "", dimensionType: "Carpet Area", photos: [],
+    ac: "", bhk: "Not specified", dimensionValue: "", dimensionType: "Carpet Area",
   });
-  const [photoUploadError, setPhotoUploadError] = useState("");
-
-  function handleListingPhotoUpload(files) {
-    setPhotoUploadError("");
-    const list = Array.from(files || []);
-    if (!list.length) return;
-    if ((newListing.photos.length + list.length) > 10) { setPhotoUploadError("You can upload up to 10 photos per listing."); return; }
-    list.forEach((file) => {
-      if (!file.type.startsWith("image/")) { setPhotoUploadError("Only image files can be uploaded."); return; }
-      if (file.size > 12 * 1024 * 1024) { setPhotoUploadError("Each photo must be under 12 MB."); return; }
-      // Downscale + re-encode so many photos fit inside the browser's ~5 MB localStorage quota.
-      const reader = new FileReader();
-      reader.onload = () => {
-        const img = new Image();
-        img.onload = () => {
-          const MAX = 1000;
-          const scale = Math.min(1, MAX / Math.max(img.width, img.height));
-          const c = document.createElement("canvas");
-          c.width = Math.max(1, Math.round(img.width * scale));
-          c.height = Math.max(1, Math.round(img.height * scale));
-          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-          const dataUrl = c.toDataURL("image/jpeg", 0.72);
-          setNewListing((l) => ({ ...l, photos: [...l.photos, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, dataUrl, caption: file.name.replace(/\.[a-zA-Z0-9]+$/, "") }] }));
-        };
-        img.onerror = () => setPhotoUploadError("That image couldn't be read. Try a JPG or PNG.");
-        img.src = reader.result;
-      };
-      reader.readAsDataURL(file);
-    });
-  }
-  function removeListingPhoto(id) {
-    setNewListing((l) => ({ ...l, photos: l.photos.filter((p) => p.id !== id) }));
-  }
   function handleDimensionChange(raw) {
     // Reject negative or otherwise invalid area values.
     if (raw === "") { setNewListing((l) => ({ ...l, dimensionValue: "" })); return; }
@@ -1036,13 +903,13 @@ export default function BaseraApp() {
     if (Number.isNaN(n) || n < 0) return;
     setNewListing((l) => ({ ...l, dimensionValue: raw }));
   }
-  const [checklist, setChecklist] = useState({ id: false, ownership: false, photos: false, address: false });
+  const [checklist, setChecklist] = useState({ id: false, ownership: false, address: false });
   const [myListingIds, setMyListingIds] = useState([]);
 
   const [collegeEmail, setCollegeEmail] = useState("");
   const [officeEmail, setOfficeEmail] = useState("");
   const [partner, setPartner] = useState(null);
-  useEffect(() => { setPartner(null); setCollegeEmail(""); setOfficeEmail(""); }, [currentUser?.phone, persona]);
+  useEffect(() => { setPartner(null); setCollegeEmail(""); setOfficeEmail(""); }, [currentUser?.email, persona]);
   const [studentName, setStudentName] = useState("");
   const [agreementFor, setAgreementFor] = useState(null);
   const [signedIds, setSignedIds] = useState({});
@@ -1122,15 +989,14 @@ export default function BaseraApp() {
       .sort((a, b) => b.score - a.score);
   }, [profile, selectedCity, persona]);
 
-  const myListings = properties.filter((p) => myListingIds.includes(p.id) || (p.ownerPhone && p.ownerPhone === currentUser?.phone));
+  const myListings = properties.filter((p) => myListingIds.includes(p.id) || (p.ownerPhone && p.ownerPhone === currentUser?.email));
   const checklistDone = Object.values(checklist).every(Boolean);
   const cartTotal = Object.entries(cart).reduce((sum, [id, qty]) => sum + (FURNITURE.find((f) => f.id === id)?.price || 0) * qty, 0);
   const cartCount = Object.values(cart).reduce((a, b) => a + b, 0);
 
   async function submitReview() {
-    if (!reviewDraft.rating || !selected) return;
-    let review = { id: Date.now(), author: currentUser.name, rating: reviewDraft.rating, text: reviewDraft.text || "No comment left.", date: "Just now" };
-    try { const { listing } = await api(`/properties/${selected.id}/review`, { method: "PATCH", body: JSON.stringify(review) }); review = listing.reviews[0]; } catch (error) { setAuthError(error.message); return; }
+    if (!reviewDraft.rating || !selected || !reserved[selected.id]) return;
+    const review = { id: Date.now(), author: currentUser.name, rating: reviewDraft.rating, text: reviewDraft.text || "No comment left.", date: "Just now" };
     setProperties((prev) => prev.map((p) => (p.id === selected.id ? { ...p, reviews: [review, ...p.reviews] } : p)));
     setSelected((s) => ({ ...s, reviews: [review, ...s.reviews] }));
     setReviewDraft({ rating: 0, text: "" });
@@ -1142,7 +1008,7 @@ export default function BaseraApp() {
       city: selectedCity, ...newListing, rent: +newListing.rent, dist: 0.5,
       dimensionValue: newListing.dimensionValue ? +newListing.dimensionValue : null,
       lat: loc?.lat ?? null, lng: loc?.lng ?? null, locationLabel: loc?.label || null,
-      ownerName: currentUser.name, ownerPhone: currentUser.phone,
+      ownerName: currentUser.name, ownerPhone: currentUser.email,
       status: "pending", premium: false, reviews: [],
     };
     let listing;
@@ -1150,7 +1016,7 @@ export default function BaseraApp() {
     const id = listing.id;
     setProperties((prev) => [listing, ...prev]);
     setMyListingIds((prev) => [id, ...prev]);
-    setNewListing({ title: "", area: cityAreas[0] || "Kamla Nagar", rent: 9000, type: "2-sharing", gender: "Any", tenantFor: ["students", "professionals"], food: false, wifi: false, notes: "", location: null, ac: "", bhk: "Not specified", dimensionValue: "", dimensionType: "Carpet Area", photos: [] });
+    setNewListing({ title: "", area: cityAreas[0] || "Kamla Nagar", rent: 9000, type: "2-sharing", gender: "Any", tenantFor: ["students", "professionals"], food: false, wifi: false, notes: "", location: null, ac: "", bhk: "Not specified", dimensionValue: "", dimensionType: "Carpet Area" });
     setListStep("done");
   }
 
@@ -1158,7 +1024,7 @@ export default function BaseraApp() {
   function boostToPremium(id) { setPayment({ label: "Boost this listing to Featured for 30 days", amount: PREMIUM_FEE, successText: "Your listing is now Featured and pinned to the top of search results.", onDone: async () => { try { const { listing } = await api(`/properties/${id}/boost`, { method: "PATCH" }); setProperties((prev) => prev.map((p) => p.id === id ? listing : p)); } catch (e) { setAuthError(e.message); } } }); }
   function reserveRoom(property) {
     const amount = partner ? 0 : TOKEN_AMOUNT;
-    setPayment({ label: partner ? `Reserve with your ${partner.name} discount` : "Pay a refundable token to reserve this room", amount, successText: "Reserved — the owner will confirm within 24 hours. Next, sign your digital rental agreement.", onDone: () => { setReserved((prev) => ({ ...prev, [property.id]: true })); setAgreementFor(property); } });
+    setPayment({ label: partner ? `Reserve with your ${partner.name} discount` : "Reserve this room with a ₹500 token", amount, successText: "Demo reservation recorded. No payment was taken; payment confirmation will be added when a gateway is connected.", onDone: () => { markReserved(property.id); setAgreementFor(property); } });
   }
   function verifyCollegeEmail() {
     const domain = collegeEmail.split("@")[1]?.toLowerCase().trim();
@@ -1248,24 +1114,24 @@ export default function BaseraApp() {
           authMode={authMode} setAuthMode={setAuthMode}
           authRole={authRole} setAuthRole={setAuthRole}
           authPersona={authPersona} setAuthPersona={setAuthPersona}
-          authStep={authStep}
+          authStep={authStep} authSetupError={authSetupError}
           authForm={authForm} setAuthForm={setAuthForm}
           authError={authError} authBusy={authBusy}
-          onSendOtp={handleSendOtp} onVerifyOtp={handleVerifyOtp} onChangeNumber={handleChangeNumber}
-          resendCooldown={resendCooldown} devOtpHint={devOtpHint}
+          onSendEmail={handleSendEmail} onCheckEmail={handleCheckEmail} onChangeEmail={handleChangeEmail}
+          resendCooldown={resendCooldown}
         />
       </>
     );
   }
 
-  {/* Tenants browse for free; only owners need an active subscription to publish listings.
-      Tenant subscription instead gates the property map + direct owner contact — see the
-      Map/Contact section further down. */}
+  {/* Owners need an active subscription to publish listings; tenant listing details are
+      gated by the site access prompt below. */}
   if (!subscription?.active && currentUser.role === "lister") {
     return (
       <>
         <BaseraThemeStyles />
         <SubscriptionGate darkMode={darkMode} currentUser={currentUser} subscription={subscription} plans={subscriptionPlans} subBusy={subBusy} onActivate={activateSubscription} onLogout={logout} />
+        <PaymentModal info={payment} onClose={() => setPayment(null)} onSuccess={() => payment?.onDone?.()} />
       </>
     );
   }
@@ -1278,7 +1144,6 @@ export default function BaseraApp() {
       <div style={{ background: "var(--panel)" }} className="basera-hero px-6 pt-10 pb-8 sm:px-10 relative">
         <div className="absolute top-4 right-4 sm:right-10 flex items-center gap-2 z-10">
           <button type="button" onClick={() => setDarkMode((d) => !d)} className="flex items-center gap-1.5 text-[11px] font-mono uppercase px-2.5 py-1.5" style={{ border: "1px solid rgba(237,227,207,0.35)", color: "var(--panel-text)" }} title="Toggle dark mode">{darkMode ? <Sun size={14} style={{ color: "var(--marigold)" }} /> : <Moon size={14} style={{ color: "var(--marigold)" }} />}{darkMode ? "Light" : "Dark"}</button>
-          <button type="button" onClick={refreshSubscriptionFromDb} className="hidden sm:inline text-[10px] font-mono uppercase px-2 py-1.5" style={{ border: "1px solid rgba(237,227,207,0.2)", color: "rgba(237,227,207,0.7)" }}>Sync plan</button>
           <button type="button" onClick={logout} className="flex items-center gap-1 text-[11px] font-mono uppercase px-2.5 py-1.5" style={{ color: "var(--marigold)" }}><LogOut size={13} /> {currentUser.name.split(" ")[0]}</button>
         </div>
         <div className="max-w-5xl mx-auto">
@@ -1290,7 +1155,7 @@ export default function BaseraApp() {
               : (persona === "student" ? "A room and a roommate, without the broker." : "Verified rooms and flatmates for professionals relocating for work.")}
           </p>
           {partner && <p className="mt-2 flex items-center gap-1.5 text-xs font-mono font-bold" style={{ color: "var(--marigold)" }}><Building2 size={13} /> {partner.name} {partner.kind === "company" ? "employee" : "student"} — {partner.perk.toLowerCase()}</p>}
-          <p className="mt-2 text-[11px] font-mono" style={{ color: "rgba(237,227,207,0.55)" }}>{describeAccount(currentUser)} · {currentUser.role === "lister" ? `Plan: ${subscription?.plan || "Active"}` : subscription?.active ? `Map & direct contact: ${subscription.plan}` : "Map & direct contact: locked"}</p>
+          <p className="mt-2 text-[11px] font-mono" style={{ color: "rgba(237,227,207,0.55)" }}>{describeAccount(currentUser)} · {subscription?.active ? `Site access: ${subscription.plan}` : "Site access: subscription required"}</p>
 
           <div className="flex flex-wrap items-center gap-3 mt-6">
             <div className="flex items-center gap-2 px-2 py-1" style={{ border: "1px solid rgba(237,227,207,0.3)" }}>
@@ -1385,12 +1250,11 @@ export default function BaseraApp() {
               {filteredProps.map((p, i) => {
                 const rating = avgRating(p.reviews);
                 return (
-                  <Notice key={p.id} i={i} onClick={() => setSelected(p)} aria-label={`${p.title}, ₹${p.rent} per month. Open details`} className="text-left flex flex-col">
+                  <Notice key={p.id} i={i} onClick={() => openListing(p)} aria-label={`${p.title}, ₹${p.rent} per month. Open details`} className="text-left flex flex-col">
                     {p.premium && <Stamp color="var(--marigold)" rotate={7} style={{ position: "absolute", top: -10, right: -6, background: "var(--paper)" }}><Award size={10} /> Featured</Stamp>}
                     {signedIds[p.id] && <span className="absolute top-2 right-2 z-10"><FileText size={14} style={{ color: "var(--sage)" }} /></span>}
-                    <div className="relative h-44 flex items-center justify-center overflow-hidden" style={{ background: "var(--panel)", borderRadius: "5px 5px 0 0" }}>
-                      <CardImage src={coverFor(p)} alt={`${p.title} — cover photo`} className="card-img-zoom" iconSize={26} />
-                      <div aria-hidden="true" className="absolute inset-0 pointer-events-none" style={{ background: "linear-gradient(to top, rgba(0,0,0,0.55), transparent 55%)", opacity: 0.55 }} />
+                    <div className="relative h-28 flex items-center justify-center overflow-hidden" style={{ background: "var(--panel)", borderRadius: "5px 5px 0 0" }}>
+                      <Home size={30} style={{ color: "var(--marigold)" }} aria-hidden="true" />
                       {!isOwner && <button type="button" onClick={(e) => { e.stopPropagation(); toggleFavorite(p.id); }} aria-pressed={favorites.includes(p.id)} aria-label={favorites.includes(p.id) ? `Remove ${p.title} from saved` : `Save ${p.title}`} className="icon-hover-btn absolute top-3 right-3 p-2 z-20" style={{ background: "rgba(0,0,0,0.45)", color: "#fff", backdropFilter: "blur(6px)" }}>
                         <Heart size={15} fill={favorites.includes(p.id) ? "var(--marigold)" : "none"} style={{ color: favorites.includes(p.id) ? "var(--marigold)" : "currentColor" }} />
                       </button>}
@@ -1663,7 +1527,7 @@ export default function BaseraApp() {
                   </div>
                   {newListing.tenantFor.length === 0 && <p className="text-xs mt-1" style={{ color: "var(--stamp)" }}>Choose at least one renter category.</p>}
                 </div>
-                <GoogleLocationPicker value={newListing.location} onChange={(loc) => setNewListing((l) => ({ ...l, location: loc }))} />
+                <ListingLocationField value={newListing.location} onChange={(loc) => setNewListing((l) => ({ ...l, location: loc }))} />
                 <div className="grid grid-cols-2 gap-3">
                   <select value={newListing.area} onChange={(e) => setNewListing((l) => ({ ...l, area: e.target.value }))} className={field} style={fieldStyle}>{cityAreas.map((a) => <option key={a} value={a}>{a}</option>)}</select>
                   <input type="number" placeholder="Monthly rent" value={newListing.rent} onChange={(e) => setNewListing((l) => ({ ...l, rent: e.target.value }))} className={field} style={fieldStyle} />
@@ -1687,28 +1551,7 @@ export default function BaseraApp() {
                   {newListing.dimensionValue && <p className="text-[11px] mt-1 font-mono" style={{ color: "color-mix(in srgb, var(--ink) 45%, transparent)" }}>Will show as: {formatAreaSqft(newListing.dimensionValue)} ({newListing.dimensionType})</p>}
                 </div>
 
-                <div className="pt-3" style={{ borderTop: "1px dashed color-mix(in srgb, var(--ink) 20%, transparent)" }}>
-                  <p className="text-xs font-mono uppercase tracking-wide mb-2" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>Flat photos</p>
-                  <p className="text-[11px] mb-2" style={{ color: "color-mix(in srgb, var(--ink) 45%, transparent)" }}>Upload real photographs of the flat — living room, bedroom, kitchen, bathroom, balcony, exterior. Up to 10 photos.</p>
-                  <label className="flex items-center justify-center gap-2 w-full py-3 text-xs font-bold uppercase cursor-pointer" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)", color: "var(--ink)" }}>
-                    <Plus size={14} /> Add photos
-                    <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { handleListingPhotoUpload(e.target.files); e.target.value = ""; }} />
-                  </label>
-                  {photoUploadError && <p className="text-xs mt-1.5" style={{ color: "var(--stamp)" }}>{photoUploadError}</p>}
-                  {newListing.photos.length > 0 && (
-                    <div className="grid grid-cols-4 gap-2 mt-2">
-                      {newListing.photos.map((ph, idx) => (
-                        <div key={ph.id} className="relative aspect-square overflow-hidden" style={{ border: "1px solid color-mix(in srgb, var(--ink) 15%, transparent)" }}>
-                          <img src={ph.dataUrl} alt={`Flat photo ${idx + 1}${ph.caption ? `: ${ph.caption}` : ""}`} className="w-full h-full object-cover" loading="lazy" />
-                          <button type="button" onClick={() => removeListingPhoto(ph.id)} aria-label="Remove photo" className="absolute top-0.5 right-0.5 w-5 h-5 flex items-center justify-center" style={{ background: "rgba(20,26,34,0.75)" }}><X size={12} color="#fff" /></button>
-                          {idx === 0 && <span className="absolute bottom-0.5 left-0.5 text-[9px] font-mono font-bold uppercase px-1" style={{ background: "var(--marigold)", color: "var(--ink)" }}>Primary</span>}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <button disabled={!newListing.title || !newListing.tenantFor.length} onClick={() => { if (newListing.location) setChecklist((c) => ({ ...c, address: true })); if (newListing.photos.length) setChecklist((c) => ({ ...c, photos: true })); setListStep("verify"); }} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)" }}>Continue to verification</button>
+                <button disabled={!newListing.title || !newListing.tenantFor.length} onClick={() => { if (newListing.location) setChecklist((c) => ({ ...c, address: true })); setListStep("verify"); }} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)" }}>Continue to verification</button>
               </div>
             </>
           )}
@@ -1717,7 +1560,7 @@ export default function BaseraApp() {
               <button onClick={() => setListStep("form")} className="flex items-center gap-1 text-sm mb-4 font-mono" style={{ color: "var(--ink)" }}><ChevronLeft size={15} /> Back</button>
               <SectionTitle sub="Verified listings get 3x more enquiries and show a trust badge to renters.">Verification checklist</SectionTitle>
               <div className="space-y-3 p-5" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>
-                {[{ key: "id", label: "Government ID uploaded (Aadhaar / PAN / Voter ID)" }, { key: "ownership", label: "Ownership proof or rent agreement uploaded" }, { key: "photos", label: "At least 3 property photos uploaded" }, { key: "address", label: "Address confirmed via pin location" }].map(({ key, label }) => (
+                {[{ key: "id", label: "Government ID uploaded (Aadhaar / PAN / Voter ID)" }, { key: "ownership", label: "Ownership proof or rent agreement uploaded" }, { key: "address", label: "Address confirmed by the lister" }].map(({ key, label }) => (
                   <label key={key} className="flex items-center gap-2 text-sm p-2" style={{ background: "var(--kraft)" }}><input type="checkbox" checked={checklist[key]} onChange={(e) => setChecklist((c) => ({ ...c, [key]: e.target.checked }))} /> {label}</label>
                 ))}
                 <button disabled={!checklistDone} onClick={submitListing} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--panel)", color: "var(--panel-text)" }}>Submit for verification</button>
@@ -1729,7 +1572,7 @@ export default function BaseraApp() {
               <Stamp color="var(--sage)" rotate={-8} style={{ fontSize: 13, padding: "6px 14px", borderWidth: 2 }}><CheckCircle2 size={16} /> Submitted</Stamp>
               <p className="mt-4" style={{ ...HEAD, fontSize: 24 }}>Listing submitted</p>
               <p className="text-sm mt-1 mb-6" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>It's live under "Not verified" in {selectedCity} until review is complete.</p>
-              <button onClick={() => { setListStep("form"); setNewListing({ title: "", area: cityAreas[0] || "Kamla Nagar", rent: 9000, type: "2-sharing", gender: "Any", tenantFor: ["students", "professionals"], food: false, wifi: false, notes: "", location: null, ac: "", bhk: "Not specified", dimensionValue: "", dimensionType: "Carpet Area", photos: [] }); setChecklist({ id: false, ownership: false, photos: false, address: false }); }} className="px-4 py-2 text-sm font-bold uppercase" style={{ background: "var(--marigold)", color: "var(--ink)" }}>List another property</button>
+              <button onClick={() => { setListStep("form"); setNewListing({ title: "", area: cityAreas[0] || "Kamla Nagar", rent: 9000, type: "2-sharing", gender: "Any", tenantFor: ["students", "professionals"], food: false, wifi: false, notes: "", location: null, ac: "", bhk: "Not specified", dimensionValue: "", dimensionType: "Carpet Area" }); setChecklist({ id: false, ownership: false, address: false }); }} className="px-4 py-2 text-sm font-bold uppercase" style={{ background: "var(--marigold)", color: "var(--ink)" }}>List another property</button>
             </div>
           )}
           {myListings.length > 0 && (
@@ -1800,26 +1643,10 @@ export default function BaseraApp() {
       {selected && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6 overflow-y-auto" style={{ background: "rgba(20,26,34,0.6)" }} onClick={() => { setSelected(null); setReviewDraft({ rating: 0, text: "" }); }}>
           <div className="w-full sm:max-w-md overflow-hidden my-auto" style={{ background: "var(--paper)", borderRadius: 4, boxShadow: "0 20px 40px -10px rgba(0,0,0,0.4)" }} onClick={(e) => e.stopPropagation()}>
-            {selected.photos?.length > 0 ? (
-              <div className="relative h-56" style={{ background: "var(--panel)" }}>
-                <img src={selected.photos[galleryIndex]?.dataUrl} alt={`${selected.title} — photo ${galleryIndex + 1} of ${selected.photos.length}${selected.photos[galleryIndex]?.caption ? `: ${selected.photos[galleryIndex].caption}` : ""}`} className="w-full h-full object-cover" />
-                <button onClick={() => setSelected(null)} aria-label="Close" className="absolute top-3 right-3 w-8 h-8 flex items-center justify-center" style={{ background: "rgba(20,26,34,0.6)" }}><X size={16} color="#fff" /></button>
-                {selected.photos.length > 1 && (
-                  <>
-                    <button onClick={() => setGalleryIndex((i) => (i - 1 + selected.photos.length) % selected.photos.length)} aria-label="Previous photo" className="absolute left-2 top-1/2 -translate-y-1/2 no-lift w-8 h-8 flex items-center justify-center" style={{ background: "rgba(20,26,34,0.55)" }}><ChevronLeft size={16} color="#fff" /></button>
-                    <button onClick={() => setGalleryIndex((i) => (i + 1) % selected.photos.length)} aria-label="Next photo" className="absolute right-2 top-1/2 -translate-y-1/2 no-lift w-8 h-8 flex items-center justify-center" style={{ background: "rgba(20,26,34,0.55)", transform: "translateY(-50%) scaleX(-1)" }}><ChevronLeft size={16} color="#fff" /></button>
-                    <div className="absolute bottom-2 left-0 right-0 flex items-center justify-center gap-1.5">
-                      {selected.photos.map((_, i) => <span key={i} style={{ width: 6, height: 6, borderRadius: 999, background: i === galleryIndex ? "#fff" : "rgba(255,255,255,0.45)" }} />)}
-                    </div>
-                  </>
-                )}
-              </div>
-            ) : (
-              <div className="relative h-52 flex items-center justify-center overflow-hidden" style={{ background: "var(--panel)" }}>
-                <CardImage src={coverFor(selected)} alt={`${selected.title} — cover photo`} iconSize={30} />
-                <button onClick={() => setSelected(null)} aria-label="Close" className="icon-hover-btn absolute top-3 right-3 w-8 h-8 flex items-center justify-center" style={{ background: "rgba(20,26,34,0.6)" }}><X size={16} color="#fff" /></button>
-              </div>
-            )}
+            <div className="relative h-24 flex items-center justify-center" style={{ background: "var(--panel)" }}>
+              <Home size={28} style={{ color: "var(--marigold)" }} aria-hidden="true" />
+              <button onClick={() => setSelected(null)} aria-label="Close" className="icon-hover-btn absolute top-3 right-3 w-8 h-8 flex items-center justify-center" style={{ background: "rgba(20,26,34,0.6)" }}><X size={16} color="#fff" /></button>
+            </div>
             <div className="p-5">
               <div className="flex items-start justify-between gap-2"><h3 style={{ ...HEAD, fontSize: 24 }}>{selected.title}</h3><StatusStamp status={selected.status} /></div>
               <p className="flex items-center gap-1 text-sm mt-1" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}><MapPin size={13} /> {selected.area}, {selected.city} &middot; {selected.dist} km {distLabel}</p>
@@ -1829,30 +1656,6 @@ export default function BaseraApp() {
                   {formatAreaSqft(selected.dimensionValue) && <span style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>{formatAreaSqft(selected.dimensionValue)}{selected.dimensionType ? ` (${selected.dimensionType})` : ""}</span>}
                 </p>
               ) : null}
-
-              {/* ---- Map: locked behind subscription for tenants; owners always see it ---- */}
-              {(() => {
-                const canSeeMap = currentUser.role === "lister" || !!subscription?.active;
-                const embed = canSeeMap && mapsEmbedSrc({ lat: selected.lat, lng: selected.lng, query: selected.locationLabel || `${selected.area}, ${selected.city}` });
-                if (embed) {
-                  return (
-                    <div className="mt-3 overflow-hidden" style={{ border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)", borderRadius: 4 }}>
-                      <iframe title="Listing map" src={embed} width="100%" height={160} style={{ border: 0 }} loading="lazy" referrerPolicy="no-referrer-when-downgrade" />
-                      {!isOwner && selected.ownerPhone && (
-                        <a href={`tel:${selected.ownerPhone}`} className="flex items-center justify-center gap-1.5 w-full py-2 text-xs font-bold uppercase" style={{ background: "var(--sage)", color: "white" }}><MessageSquare size={13} /> Contact owner directly — no broker</a>
-                      )}
-                    </div>
-                  );
-                }
-                return (
-                  <div className="mt-3 p-3" style={{ background: "var(--kraft)", border: "1px dashed color-mix(in srgb, var(--ink) 25%, transparent)", borderRadius: 4 }}>
-                    <p className="text-[11px] font-mono uppercase tracking-wide" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>Approximate location</p>
-                    <p className="flex items-center gap-1.5 text-sm mt-1 font-medium"><MapPin size={13} /> {selected.locationLabel || `${selected.area}, ${selected.city}`}</p>
-                    <p className="text-xs mt-1.5" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>Subscribe to unlock the property map and contact the owner directly — no broker.</p>
-                    <button type="button" onClick={() => setMapPaywallOpen(true)} className="w-full mt-2 py-2 text-xs font-bold uppercase" style={{ background: "var(--marigold)", color: "var(--ink)" }}>Unlock map &amp; direct contact</button>
-                  </div>
-                );
-              })()}
 
               <p className="font-mono text-2xl font-bold mt-3" style={{ color: "var(--ink)" }}>₹{selected.rent.toLocaleString("en-IN")}<span className="text-sm font-normal" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}> /month</span></p>
               <p className="text-sm mt-3" style={{ color: "color-mix(in srgb, var(--ink) 75%, transparent)" }}>{selected.notes}</p>
@@ -1867,8 +1670,8 @@ export default function BaseraApp() {
                 <p className="mt-5 text-xs font-mono p-3" style={{ background: "var(--kraft)", border: "1px dashed color-mix(in srgb, var(--ink) 25%, transparent)", borderRadius: 4, color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>OWNER VIEW — tenants see the reserve &amp; review options here.</p>
               ) : (<>
               <button onClick={() => reserveRoom(selected)} disabled={reserved[selected.id]} className="w-full mt-5 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-60" style={{ background: reserved[selected.id] ? "var(--sage)" : "var(--marigold)", color: reserved[selected.id] ? "white" : "var(--ink)" }}>{reserved[selected.id] ? "Reserved — owner notified" : partner ? `Reserve room — free with ${partner.name}` : `Reserve room — pay ₹${TOKEN_AMOUNT} token`}</button>
-              {reserved[selected.id] && !signedIds[selected.id] && <button onClick={() => setAgreementFor(selected)} className="w-full mt-2 flex items-center justify-center gap-1.5 py-2 text-xs font-bold uppercase" style={{ background: "var(--kraft)", color: "var(--ink)" }}><FileText size={13} /> Sign digital rental agreement</button>}
-              {signedIds[selected.id] && <p className="flex items-center justify-center gap-1.5 text-xs mt-2" style={{ color: "var(--sage)" }}><CheckCircle2 size={13} /> Agreement signed &amp; downloaded</p>}
+              {reserved[selected.id] && !signedIds[selected.id] && <button onClick={() => setAgreementFor(selected)} className="w-full mt-2 flex items-center justify-center gap-1.5 py-2 text-xs font-bold uppercase" style={{ background: "var(--kraft)", color: "var(--ink)" }}><FileText size={13} /> Download demo reservation summary</button>}
+              {signedIds[selected.id] && <p className="flex items-center justify-center gap-1.5 text-xs mt-2" style={{ color: "var(--sage)" }}><CheckCircle2 size={13} /> Demo summary downloaded</p>}
               </>)}
 
               <div className="mt-6 pt-5" style={{ borderTop: "1px dashed color-mix(in srgb, var(--ink) 20%, transparent)" }}>
@@ -1883,12 +1686,13 @@ export default function BaseraApp() {
                     ))}
                   </div>
                 )}
-                {!isOwner && <div className="mt-4 p-3" style={{ background: "var(--kraft)" }}>
+                {!isOwner && reserved[selected.id] && <div className="mt-4 p-3" style={{ background: "var(--kraft)" }}>
                   <p className="text-xs font-mono uppercase tracking-wide mb-2" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>Leave a review</p>
                   <StarPicker value={reviewDraft.rating} onChange={(n) => setReviewDraft((d) => ({ ...d, rating: n }))} />
-                  <textarea placeholder="How was your stay?" value={reviewDraft.text} onChange={(e) => setReviewDraft((d) => ({ ...d, text: e.target.value }))} className="w-full text-sm px-3 py-2 mt-2 h-16" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--paper)" }} />
+                  <textarea placeholder="How was the room?" value={reviewDraft.text} onChange={(e) => setReviewDraft((d) => ({ ...d, text: e.target.value }))} className="w-full text-sm px-3 py-2 mt-2 h-16" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--paper)" }} />
                   <button onClick={submitReview} disabled={!reviewDraft.rating} className="mt-2 px-4 py-1.5 text-xs font-bold uppercase disabled:opacity-40" style={{ background: "var(--panel)", color: "var(--panel-text)" }}>Post review</button>
                 </div>}
+                {!isOwner && !reserved[selected.id] && <p className="mt-4 text-xs p-3" style={{ background: "var(--kraft)", color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>Reserve this room before leaving a review. A completed stay is not required.</p>}
               </div>
             </div>
           </div>
@@ -1896,8 +1700,8 @@ export default function BaseraApp() {
       )}
 
       <PaymentModal info={payment} onClose={() => setPayment(null)} onSuccess={() => payment?.onDone?.()} />
-      <AgreementModal property={agreementFor} studentName={studentName} setStudentName={setStudentName} onClose={() => setAgreementFor(null)} onSigned={() => setSignedIds((prev) => ({ ...prev, [agreementFor.id]: true }))} />
-      <MapSubscribeModal open={mapPaywallOpen} onClose={() => setMapPaywallOpen(false)} plans={SUBSCRIPTION_PLANS.customer} subBusy={subBusy} onActivate={async (plan) => { await activateSubscription(plan); setMapPaywallOpen(false); }} />
+      <AgreementModal property={agreementFor} studentName={studentName} setStudentName={setStudentName} onClose={() => setAgreementFor(null)} onDownloaded={() => setSignedIds((prev) => ({ ...prev, [agreementFor.id]: true }))} />
+      <SiteSubscriptionModal open={subscriptionPromptOpen} onClose={() => { setSubscriptionPromptOpen(false); setListingAfterSubscription(null); }} plans={SUBSCRIPTION_PLANS.customer} subBusy={subBusy} onActivate={activateSubscription} />
 
       <div className="basera-footer text-center py-8 mt-8 text-xs font-mono" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)", borderTop: "1px solid color-mix(in srgb, var(--ink) 10%, transparent)" }}>
         BASERA &middot; NATIONAL ROLLOUT &middot; ROOMS, ROOMMATES, LIVING &amp; MORE

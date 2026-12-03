@@ -56,6 +56,12 @@ const server = createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return json(res, 204, {});
   const url = new URL(req.url, `http://${req.headers.host}`);
   try {
+    if (req.method === 'GET' && url.pathname === '/api/auth-config') {
+      const supabaseUrl = process.env.SUPABASE_URL || '';
+      const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || '';
+      if (!supabaseUrl || !supabaseAnonKey) return json(res, 503, { error: 'Set SUPABASE_URL and SUPABASE_ANON_KEY in the environment.' });
+      return json(res, 200, { supabaseUrl, supabaseAnonKey });
+    }
     if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { ok: true });
     if (req.method === 'POST' && url.pathname === '/api/auth/otp') {
       const { phone, mode, role, persona } = await body(req);
