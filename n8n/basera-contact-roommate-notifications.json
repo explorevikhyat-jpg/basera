@@ -13,7 +13,10 @@
       "name": "Basera Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.1,
-      "position": [260, 300],
+      "position": [
+        260,
+        300
+      ],
       "webhookId": "b6fc6710-5973-44bd-966a-334c4d4d12b9",
       "notesInFlow": true,
       "notes": "After import, assign an HTTP Header Auth credential with header name X-Basera-Webhook-Secret. Set the same secret as BASERA_N8N_WEBHOOK_SECRET on the Basera API host."
@@ -21,19 +24,22 @@
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const input = $input.first()?.json ?? {};\nconst event = input.body ?? input;\nconst inboxes = {\n  maintenance: 'SET_MAINTENANCE_INBOX',\n  movers: 'SET_MOVERS_INBOX',\n  furniture: 'SET_FURNITURE_INBOX',\n  insurance: 'SET_INSURANCE_INBOX',\n  community: 'SET_COMMUNITY_INBOX',\n  coworking: 'SET_COWORKING_INBOX',\n};\nlet to;\nlet subject;\nlet text;\nlet replyTo = event.replyTo || '';\nif (event.event === 'contact.request.created') {\n  to = inboxes[event.category];\n  subject = event.emailSubject;\n  text = event.emailText;\n  replyTo = event.requesterEmail || replyTo;\n  if (!to) throw new Error(`Unsupported contact category: ${event.category}`);\n  if (to.startsWith('SET_')) throw new Error(`Set the ${event.category} inbox address in the inboxes map in this node.`);\n} else if (event.event === 'roommate.request.created' || event.event === 'roommate.request.accepted') {\n  to = event.to;\n  subject = event.subject;\n  text = event.text;\n} else {\n  throw new Error(`Unsupported Basera event: ${event.event || '(missing event)'}`);\n}\nif (typeof to !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(to)) throw new Error('The notification recipient is missing or invalid.');\nif (typeof subject !== 'string' || !subject.trim() || typeof text !== 'string' || !text.trim()) throw new Error('The notification subject or message is missing.');\nreturn [{ json: { event: event.event, to, subject, text, replyTo } }];"
+        "jsCode": "const input = $input.first()?.json ?? {};\nconst event = input.body ?? input;\nconst inboxes = {\n  maintenance: '95cs2425@rkgit.edu.in',\n  movers: '95cs2425@rkgit.edu.in',\n  furniture: '95cs2425@rkgit.edu.in',\n  insurance: '95cs2425@rkgit.edu.in',\n  community: '95cs2425@rkgit.edu.in',\n  coworking: '95cs2425@rkgit.edu.in',\n};\nlet to;\nlet subject;\nlet text;\nlet replyTo = event.replyTo || '';\nif (event.event === 'contact.request.created') {\n  to = inboxes[event.category];\n  subject = event.emailSubject;\n  text = event.emailText;\n  replyTo = event.requesterEmail || replyTo;\n  if (!to) throw new Error(`Unsupported contact category: ${event.category}`);\n  if (to.startsWith('SET_')) throw new Error(`Set the ${event.category} inbox address in the inboxes map in this node.`);\n} else if (event.event === 'roommate.request.created' || event.event === 'roommate.request.accepted') {\n  to = event.to;\n  subject = event.subject;\n  text = event.text;\n} else {\n  throw new Error(`Unsupported Basera event: ${event.event || '(missing event)'}`);\n}\nif (typeof to !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(to)) throw new Error('The notification recipient is missing or invalid.');\nif (typeof subject !== 'string' || !subject.trim() || typeof text !== 'string' || !text.trim()) throw new Error('The notification subject or message is missing.');\nreturn [{ json: { event: event.event, to, subject, text, replyTo } }];"
       },
       "id": "a75ea160-9a4c-4532-9e94-8a8c1bd350d0",
       "name": "Validate and Route Event",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [500, 300],
+      "position": [
+        500,
+        300
+      ],
       "notesInFlow": true,
-      "notes": "Replace all six SET_* inbox placeholders. Contact mail routes by category; roommate messages use the recipient email supplied by the authenticated Basera API."
+      "notes": "All six contact categories route to 95cs2425@rkgit.edu.in for the demo. Roommate messages use the recipient supplied by the authenticated Basera API."
     },
     {
       "parameters": {
-        "fromEmail": "REPLACE_WITH_AUTHORIZED_SENDER_EMAIL",
+        "fromEmail": "95cs2425@rkgit.edu.in",
         "toEmail": "={{ $json.to }}",
         "subject": "={{ $json.subject }}",
         "emailFormat": "text",
@@ -47,9 +53,12 @@
       "name": "Send Notification Email",
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
-      "position": [760, 300],
+      "position": [
+        760,
+        300
+      ],
       "notesInFlow": true,
-      "notes": "Assign an SMTP credential after import. The From address must be authorized by that SMTP account."
+      "notes": "Assign an SMTP credential after import. Confirm this sender address is permitted by that SMTP account."
     },
     {
       "parameters": {
@@ -63,7 +72,10 @@
       "name": "Acknowledge Successful Send",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
-      "position": [1020, 300],
+      "position": [
+        1020,
+        300
+      ],
       "notesInFlow": true,
       "notes": "This response runs only after the email node succeeds. An error before this node returns a non-2xx webhook response to Basera."
     }
@@ -71,13 +83,37 @@
   "pinData": {},
   "connections": {
     "Basera Webhook": {
-      "main": [[{"node": "Validate and Route Event", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "Validate and Route Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Validate and Route Event": {
-      "main": [[{"node": "Send Notification Email", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "Send Notification Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Send Notification Email": {
-      "main": [[{"node": "Acknowledge Successful Send", "type": "main", "index": 0}]]
+      "main": [
+        [
+          {
+            "node": "Acknowledge Successful Send",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
