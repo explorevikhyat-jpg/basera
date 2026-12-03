@@ -16,8 +16,11 @@ const API_BASE = typeof window !== "undefined" && window.BASERA_API_URL
   : typeof window !== "undefined" && !["localhost", "127.0.0.1"].includes(window.location.hostname)
     ? `${window.location.origin}/api`
     : "http://localhost:3001/api";
+let activeSupabaseClient = null;
 const api = async (path, options = {}) => {
-  const token = (() => { try { return localStorage.getItem("basera:token"); } catch { return null; } })();
+  let token = null;
+  try { token = (await activeSupabaseClient?.auth.getSession())?.data?.session?.access_token || null; } catch {}
+  if (!token) { try { token = localStorage.getItem("basera:token"); } catch {} }
   const response = await fetch(`${API_BASE}${path}`, { ...options, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers } });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || "Backend request failed.");
@@ -148,14 +151,6 @@ const SUBSCRIPTION_PLANS = {
   ],
 };
 
-const PARTNER_COMPANIES = [
-  { name: "Infosys", domain: "infosys.com", perk: "Reservation token waived for verified employees" },
-  { name: "TCS", domain: "tcs.com", perk: "Priority listing verification for relocating staff" },
-  { name: "Wipro", domain: "wipro.com", perk: "Dedicated relocation housing helpline" },
-  { name: "Flipkart", domain: "flipkart.com", perk: "Reservation token waived for verified employees" },
-  { name: "Swiggy", domain: "swiggy.in", perk: "Priority move-in support" },
-];
-
 const CITY_CENTER = {
   "Delhi NCR": { lat: 28.6139, lng: 77.209 },
   Bengaluru: { lat: 12.9716, lng: 77.5946 },
@@ -215,42 +210,8 @@ const SEED_PROPERTIES = [
   { id: 14, city: "Pune", title: "Viman Nagar Studio", area: "Viman Nagar", rent: 12500, type: "Single", gender: "Any", food: false, wifi: true, dist: 1.1, notes: "Compact studio, close to cafes and a co-working space.", status: "unverified", premium: false, reviews: [] },
 ];
 
-const CANDIDATES = [
-  { id: "a", city: "Delhi NCR", name: "Ananya", area: "Kamla Nagar", budget: 9000, gender: "Female", food: "Veg", sleep: "Early bird", clean: "Very tidy", smoking: "No", study: "Quiet focus", personaType: "student", bio: "3rd-year eco-hons, plant mom, sleeps by 11." },
-  { id: "b", city: "Delhi NCR", name: "Priya", area: "Hudson Lane", budget: 12000, gender: "Female", food: "Either", sleep: "Early bird", clean: "Very tidy", smoking: "No", study: "Quiet focus", personaType: "student", bio: "Design student, keeps a strict desk-only rule." },
-  { id: "c", city: "Delhi NCR", name: "Simran", area: "Mukherjee Nagar", budget: 8500, gender: "Female", food: "Veg", sleep: "Flexible", clean: "Moderately tidy", smoking: "No", study: "Quiet focus", personaType: "student", bio: "Prepping for a competitive exam, mostly at the library." },
-  { id: "d", city: "Delhi NCR", name: "Rohan", area: "GTB Nagar", budget: 7500, gender: "Male", food: "Non-veg", sleep: "Night owl", clean: "Relaxed", smoking: "Occasional", study: "Social study", personaType: "student", bio: "Plays guitar, works better with music on." },
-  { id: "e", city: "Delhi NCR", name: "Karan", area: "Vijay Nagar", budget: 15000, gender: "Male", food: "Non-veg", sleep: "Night owl", clean: "Relaxed", smoking: "No", study: "Social study", personaType: "student", bio: "Football on weekends, cooks a mean maggi at 2am." },
-  { id: "f", city: "Delhi NCR", name: "Aditya", area: "Kamla Nagar", budget: 7000, gender: "Male", food: "Either", sleep: "Early bird", clean: "Moderately tidy", smoking: "No", study: "Social study", personaType: "student", bio: "Cricket fan, first year, looking to make friends." },
-  { id: "g", city: "Delhi NCR", name: "Arjun", area: "Hudson Lane", budget: 18000, gender: "Male", food: "Non-veg", sleep: "Night owl", clean: "Moderately tidy", smoking: "No", study: "WFH quiet", personaType: "professional", bio: "Product manager, hybrid 3 days office, needs quiet WFH mornings." },
-  { id: "h", city: "Bengaluru", name: "Nisha", area: "Koramangala", budget: 16000, gender: "Female", food: "Either", sleep: "Flexible", clean: "Very tidy", smoking: "No", study: "Office regular", personaType: "professional", bio: "Consultant at a tech park, early gym, no loud parties on weekdays." },
-  { id: "i", city: "Bengaluru", name: "Vikram", area: "Whitefield", budget: 20000, gender: "Male", food: "Either", sleep: "Early bird", clean: "Very tidy", smoking: "No", study: "Hybrid/social", personaType: "professional", bio: "Relocated from Pune, looking for a flatmate who respects shared spaces." },
-];
-
-const PARTNER_COLLEGES = [
-  { name: "Delhi University (DU)", domain: "du.ac.in", perk: "Reservation token waived for enrolled students" },
-  { name: "Indraprastha University (IPU)", domain: "ipu.ac.in", perk: "Priority listing verification" },
-  { name: "Jamia Millia Islamia", domain: "jmi.ac.in", perk: "Dedicated housing helpline" },
-  { name: "Delhi Technological University (DTU)", domain: "dtu.ac.in", perk: "Reservation token waived for enrolled students" },
-  { name: "Amity University", domain: "amity.edu", perk: "Priority listing verification" },
-];
 const PREMIUM_FEE = 999;
 const TOKEN_AMOUNT = 500;
-const MOVERS = [
-  { id: "m1", name: "QuickShift Movers", tagline: "Two-wheeler + hand-cart for hostel loads", rating: 4.6, local: 1500, intercity: 6500 },
-  { id: "m2", name: "CampusVan", tagline: "Mini-van, good for 2BHK/full-flat moves", rating: 4.4, local: 2200, intercity: 8500 },
-  { id: "m3", name: "PackNGo Express", tagline: "Packing included, insured handling", rating: 4.8, local: 3000, intercity: 12000 },
-];
-const FURNITURE = [
-  { id: "f1", name: "Single bed + mattress", price: 799 }, { id: "f2", name: "Study table + chair", price: 499 },
-  { id: "f3", name: "2-door wardrobe", price: 599 }, { id: "f4", name: "Mini fridge (small)", price: 649 },
-  { id: "f5", name: "Study lamp", price: 99 }, { id: "f6", name: "Bookshelf", price: 349 },
-];
-const INSURANCE_PLANS = [
-  { id: "basic", name: "Basic", price: 99, cover: "₹20,000", points: ["Laptop & electronics cover", "Basic accidental damage"] },
-  { id: "standard", name: "Standard", price: 199, cover: "₹50,000", points: ["Everything in Basic", "Theft cover", "Room-fire cover"] },
-  { id: "premium", name: "Premium", price: 349, cover: "₹1,00,000", points: ["Everything in Standard", "Natural calamity cover", "Priority claim processing"] },
-];
 const SEED_POSTS = [
   { id: 1, author: "Ritika D.", tag: "Marketplace", text: "Selling a barely-used study lamp + bookshelf, moving out end of month. DM if interested.", date: "2h ago", likes: 4 },
   { id: 2, author: "Aman V.", tag: "Event", text: "Rooftop movie night at Green Terrace this Saturday, 8pm. Anyone on the belt is welcome!", date: "5h ago", likes: 11 },
@@ -748,6 +709,9 @@ export default function BaseraApp() {
       setAuthError("");
       setCurrentUser({ id: user.id, email: user.email, name: metadata.full_name || user.email?.split("@")[0] || "Basera member", role, persona: userPersona });
       setSubscription(baseraDb.loadJson(`subscription:${user.id}`, { active: false, plan: null }));
+      api("/me").then(({ account }) => {
+        if (account?.subscriptionActive) setSubscription({ active: true, plan: account.plan || "Active" });
+      }).catch(() => {});
     };
     async function initializeAuth() {
       try {
@@ -758,6 +722,7 @@ export default function BaseraApp() {
           auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
         });
         if (!active) return;
+        activeSupabaseClient = client;
         setSupabaseClient(client);
         const { data } = client.auth.onAuthStateChange((_event, session) => acceptUser(session?.user, client));
         authSubscription = data.subscription;
@@ -856,8 +821,14 @@ export default function BaseraApp() {
       amount: plan.price,
       recurring: plan.recurring,
       successText: "Demo checkout only. No real payment has been processed.",
-      onDone: () => {
+      onDone: async () => {
         setSubscription({ active: true, plan: plan.name });
+        try {
+          const { account } = await api("/subscription", { method: "POST", body: JSON.stringify({ plan: plan.name, price: plan.price }) });
+          if (account) setSubscription({ active: !!account.subscriptionActive, plan: account.plan || plan.name });
+        } catch (error) {
+          setAuthError(`Demo access is saved in this browser. Persistent account access is unavailable: ${error.message}`);
+        }
         if (listingAfterSubscription) setSelected(listingAfterSubscription);
         setListingAfterSubscription(null);
         setSubscriptionPromptOpen(false);
@@ -868,7 +839,7 @@ export default function BaseraApp() {
 
   const [properties, setProperties] = useState(() => baseraDb.loadProperties(SEED_PROPERTIES).map((p) => { const { photos, img, ...listing } = p; return { ...listing, ...(listing.ac === undefined && SEED_PROPERTIES.find((sp) => sp.id === p.id)?.ac ? { ac: SEED_PROPERTIES.find((sp) => sp.id === p.id).ac } : {}) }; }));
   useEffect(() => { baseraDb.saveProperties(properties); }, [properties]); // listing records persist without image payloads
-  useEffect(() => { api("/properties").then(({ properties: remote }) => { if (remote?.length) setProperties(remote.map(({ photos, img, ...listing }) => listing)); }).catch(() => {}); }, []);
+  useEffect(() => { if (currentUser?.id) api("/properties").then(({ properties: remote }) => { if (remote?.length) setProperties(remote.map(({ photos, img, ...listing }) => listing)); }).catch(() => {}); }, [currentUser?.id]);
   const [filters, setFilters] = useState({ area: "All", type: "All", gender: "Any", maxRent: 22000, verifiedOnly: false, wfhOnly: false, ac: "Any", query: "", savedOnly: false });
   const [selected, setSelected] = useState(null);
   const [subscriptionPromptOpen, setSubscriptionPromptOpen] = useState(false);
@@ -887,7 +858,11 @@ export default function BaseraApp() {
   }
   const [payment, setPayment] = useState(null);
 
-  const [profile, setProfile] = useState({ area: "Kamla Nagar", budget: 9000, gender: "Female", food: "Veg", sleep: "Early bird", clean: "Very tidy", smoking: "No", study: "Quiet focus" });
+  const [profile, setProfile] = useState({ area: "Kamla Nagar", budget: 9000, gender: "Female", food: "Veg", sleep: "Early bird", clean: "Very tidy", smoking: "No", study: "Quiet focus", contactPhone: "", bio: "" });
+  const [roommateProfiles, setRoommateProfiles] = useState([]);
+  const [roommateRequests, setRoommateRequests] = useState([]);
+  const [roommateBusy, setRoommateBusy] = useState(false);
+  const [roommateMessage, setRoommateMessage] = useState("");
   const [showMatches, setShowMatches] = useState(false);
   const [aiInsights, setAiInsights] = useState({});
 
@@ -906,32 +881,24 @@ export default function BaseraApp() {
   const [checklist, setChecklist] = useState({ id: false, ownership: false, address: false });
   const [myListingIds, setMyListingIds] = useState([]);
 
-  const [collegeEmail, setCollegeEmail] = useState("");
-  const [officeEmail, setOfficeEmail] = useState("");
-  const [partner, setPartner] = useState(null);
-  useEffect(() => { setPartner(null); setCollegeEmail(""); setOfficeEmail(""); }, [currentUser?.email, persona]);
   const [studentName, setStudentName] = useState("");
   const [agreementFor, setAgreementFor] = useState(null);
   const [signedIds, setSignedIds] = useState({});
   const [aiRec, setAiRec] = useState({ loading: false, text: "", error: false });
 
-  const [livingSub, setLivingSub] = useState("maintenance");
-  useEffect(() => {
-    const studentTabs = ["maintenance", "movers", "furniture", "insurance", "community"];
-    const proTabs = ["maintenance", "movers", "coworking", "insurance"];
-    const allowed = persona === "student" ? studentTabs : proTabs;
-    if (!allowed.includes(livingSub)) setLivingSub(allowed[0]);
-  }, [persona, livingSub]);
-  const [maintReqs, setMaintReqs] = useState([]);
-  const [maintDraft, setMaintDraft] = useState({ propertyId: SEED_PROPERTIES[0].id, issueType: "Plumbing", urgency: "Medium", description: "" });
-  const [moverBookings, setMoverBookings] = useState([]);
-  const [moverDraft, setMoverDraft] = useState({ moverId: MOVERS[0].id, moveType: "local", date: "" });
-  const [cart, setCart] = useState({});
-  const [rentedItems, setRentedItems] = useState([]);
-  const [purchasedPlan, setPurchasedPlan] = useState(null);
+  const [livingDraft, setLivingDraft] = useState({ category: "maintenance", subject: "", propertyTitle: "", urgency: "Medium", description: "" });
+  const [livingRequests, setLivingRequests] = useState([]);
+  const [livingBusy, setLivingBusy] = useState(false);
+  const [livingMessage, setLivingMessage] = useState("");
   const [posts, setPosts] = useState(SEED_POSTS);
-  useEffect(() => { api("/posts").then(({ posts: remote }) => { if (remote?.length) setPosts(remote); }).catch(() => {}); }, []);
+  useEffect(() => { if (currentUser?.id) api("/posts").then(({ posts: remote }) => { if (remote?.length) setPosts(remote); }).catch(() => {}); }, [currentUser?.id]);
   const [postDraft, setPostDraft] = useState({ text: "", tag: "General" });
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    api("/roommates/profile").then(({ profile: saved }) => { if (saved) setProfile((p) => ({ ...p, ...saved })); }).catch(() => {});
+    api("/living/requests").then(({ requests }) => setLivingRequests(requests || [])).catch(() => {});
+  }, [currentUser?.id]);
 
   useEffect(() => {
     if (currentUser && !navIdsForRole(currentUser.role).includes(tab)) setTab("properties");
@@ -981,18 +948,16 @@ export default function BaseraApp() {
 
   const matches = useMemo(() => {
     const pool = persona === "professional" ? "professional" : "student";
-    return CANDIDATES
+    return roommateProfiles
       .filter((c) => c.city === selectedCity)
       .filter((c) => (c.personaType || "student") === pool)
       .filter((c) => profile.gender === "Any" || c.gender === "Any" || c.gender === profile.gender)
       .map((c) => ({ ...c, score: matchScore(profile, c) }))
       .sort((a, b) => b.score - a.score);
-  }, [profile, selectedCity, persona]);
+  }, [profile, selectedCity, persona, roommateProfiles]);
 
   const myListings = properties.filter((p) => myListingIds.includes(p.id) || (p.ownerPhone && p.ownerPhone === currentUser?.email));
   const checklistDone = Object.values(checklist).every(Boolean);
-  const cartTotal = Object.entries(cart).reduce((sum, [id, qty]) => sum + (FURNITURE.find((f) => f.id === id)?.price || 0) * qty, 0);
-  const cartCount = Object.values(cart).reduce((a, b) => a + b, 0);
 
   async function submitReview() {
     if (!reviewDraft.rating || !selected || !reserved[selected.id]) return;
@@ -1023,18 +988,7 @@ export default function BaseraApp() {
   async function verifyListing(id) { try { const { listing } = await api(`/properties/${id}/verify`, { method: "PATCH" }); setProperties((prev) => prev.map((p) => p.id === id ? listing : p)); } catch (e) { setAuthError(e.message); } }
   function boostToPremium(id) { setPayment({ label: "Boost this listing to Featured for 30 days", amount: PREMIUM_FEE, successText: "Your listing is now Featured and pinned to the top of search results.", onDone: async () => { try { const { listing } = await api(`/properties/${id}/boost`, { method: "PATCH" }); setProperties((prev) => prev.map((p) => p.id === id ? listing : p)); } catch (e) { setAuthError(e.message); } } }); }
   function reserveRoom(property) {
-    const amount = partner ? 0 : TOKEN_AMOUNT;
-    setPayment({ label: partner ? `Reserve with your ${partner.name} discount` : "Reserve this room with a ₹500 token", amount, successText: "Demo reservation recorded. No payment was taken; payment confirmation will be added when a gateway is connected.", onDone: () => { markReserved(property.id); setAgreementFor(property); } });
-  }
-  function verifyCollegeEmail() {
-    const domain = collegeEmail.split("@")[1]?.toLowerCase().trim();
-    const match = PARTNER_COLLEGES.find((c) => domain && (domain === c.domain || domain.endsWith("." + c.domain)));
-    setPartner(match ? { ...match, kind: "college" } : null);
-  }
-  function verifyOfficeEmail() {
-    const domain = officeEmail.split("@")[1]?.toLowerCase().trim();
-    const match = PARTNER_COMPANIES.find((c) => domain && (domain === c.domain || domain.endsWith("." + c.domain)));
-    setPartner(match ? { ...match, kind: "company" } : null);
+    setPayment({ label: "Reserve this room with a ₹500 token", amount: TOKEN_AMOUNT, successText: "Demo reservation recorded. No payment was taken; payment confirmation will be added when a gateway is connected.", onDone: () => { markReserved(property.id); setAgreementFor(property); } });
   }
 
   async function getMatchInsight(candidate) {
@@ -1056,24 +1010,52 @@ export default function BaseraApp() {
     } catch (e) { setAiRec({ loading: false, text: "", error: true }); }
   }
 
-  function submitMaintenance() {
-    if (!maintDraft.description) return;
-    const property = properties.find((p) => p.id === maintDraft.propertyId);
-    setMaintReqs((prev) => [{ id: Date.now(), propertyTitle: property?.title || "Property", issueType: maintDraft.issueType, urgency: maintDraft.urgency, description: maintDraft.description, status: "Submitted", date: "Just now" }, ...prev]);
-    setMaintDraft((d) => ({ ...d, description: "" }));
+  async function refreshRoommateData() {
+    const [{ requests }, { profiles }] = await Promise.all([
+      api("/roommates/requests"),
+      api(`/roommates?city=${encodeURIComponent(selectedCity)}`),
+    ]);
+    setRoommateRequests(requests || []);
+    setRoommateProfiles(profiles || []);
   }
-  function advanceMaint(id) { setMaintReqs((prev) => prev.map((r) => r.id === id ? { ...r, status: r.status === "Submitted" ? "In progress" : "Resolved" } : r)); }
-  function bookMover() {
-    const mover = MOVERS.find((m) => m.id === moverDraft.moverId);
-    const amount = moverDraft.moveType === "local" ? mover.local : mover.intercity;
-    setPayment({ label: `Book ${mover.name} — ${moverDraft.moveType === "local" ? "local move" : "intercity move"}${moverDraft.date ? ` on ${moverDraft.date}` : ""}`, amount, successText: "Booking confirmed — the mover will call to finalize the pickup time.", onDone: () => setMoverBookings((prev) => [{ id: Date.now(), mover: mover.name, type: moverDraft.moveType, date: moverDraft.date || "Date TBD", amount }, ...prev]) });
+  async function publishRoommateProfile() {
+    setRoommateBusy(true); setRoommateMessage("");
+    try {
+      await api("/roommates/profile", { method: "POST", body: JSON.stringify({ ...profile, city: selectedCity }) });
+      await refreshRoommateData();
+      setShowMatches(true);
+    } catch (error) { setRoommateMessage(error.message || "Couldn't publish your roommate profile."); }
+    setRoommateBusy(false);
   }
-  function updateCart(id, delta) { setCart((prev) => { const next = Math.max(0, (prev[id] || 0) + delta); const copy = { ...prev }; if (next === 0) delete copy[id]; else copy[id] = next; return copy; }); }
-  function checkoutFurniture() {
-    if (cartCount === 0) return;
-    setPayment({ label: "Monthly furniture rental", amount: cartTotal, recurring: true, successText: "Furniture rental confirmed — delivery within 3–5 days.", onDone: () => { setRentedItems((prev) => [...prev, ...Object.entries(cart).map(([id, qty]) => ({ id: `${id}-${Date.now()}`, name: FURNITURE.find((f) => f.id === id).name, qty, price: FURNITURE.find((f) => f.id === id).price }))]); setCart({}); } });
+  async function sendRoommateRequest(targetUserId) {
+    try {
+      const result = await api("/roommates/requests", { method: "POST", body: JSON.stringify({ targetUserId }) });
+      await refreshRoommateData();
+      setRoommateMessage(result.emailNotified ? "Request sent. They were emailed and can accept or decline in Roommates." : "Request sent. They will see it in Roommates; email notifications need the Resend settings in manual.md.");
+    }
+    catch (error) { setRoommateMessage(error.message || "Couldn't send your request."); }
   }
-  function buyInsurance(plan) { setPayment({ label: `${plan.name} belongings insurance`, amount: plan.price, recurring: true, successText: `You're covered up to ${plan.cover} under the ${plan.name} plan.`, onDone: () => setPurchasedPlan(plan) }); }
+  async function decideRoommateRequest(id, status) {
+    try {
+      const result = await api(`/roommates/requests/${id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      await refreshRoommateData();
+      setRoommateMessage(status === "accepted" ? result.emailNotified ? "Connected. Both people can now see each other's contact number." : "Connected. Email notification is not configured, but both contact numbers are now visible in Roommates." : "Request declined.");
+    }
+    catch (error) { setRoommateMessage(error.message || "Couldn't update this request."); }
+  }
+  async function submitLivingRequest() {
+    if (!livingDraft.subject.trim() || !livingDraft.description.trim()) return;
+    setLivingBusy(true); setLivingMessage("");
+    try {
+      const { request } = await api("/living/requests", { method: "POST", body: JSON.stringify(livingDraft) });
+      setLivingRequests((prev) => [request, ...prev]);
+      setLivingMessage(request.emailStatus === "sent"
+        ? `Request ${request.id.slice(0, 8)} was emailed to the ${livingDraft.category} team. Reply to their email to continue.`
+        : `Request ${request.id.slice(0, 8)} was saved, but email delivery is not configured. Ask the site admin to add the service inbox and Resend settings.`);
+      setLivingDraft((draft) => ({ ...draft, subject: "", description: "" }));
+    } catch (error) { setLivingMessage(error.message || "Couldn't submit your request."); }
+    setLivingBusy(false);
+  }
   async function submitPost() { if (!postDraft.text.trim()) return; try { const { post } = await api("/posts", { method: "POST", body: JSON.stringify(postDraft) }); setPosts((prev) => [post, ...prev]); setPostDraft({ text: "", tag: "General" }); } catch (e) { setAuthError(e.message); } }
   async function likePost(id) { try { const { post } = await api(`/posts/${id}/like`, { method: "POST" }); setPosts((prev) => prev.map((p) => p.id === id ? post : p)); } catch (e) { setAuthError(e.message); } }
 
@@ -1083,16 +1065,12 @@ export default function BaseraApp() {
 
   const field = "w-full text-sm px-3 py-2 bg-transparent";
   const fieldStyle = { border: "none", borderBottom: "1.5px solid color-mix(in srgb, var(--ink) 25%, transparent)", borderRadius: 0 };
-  const livingTabs = persona === "student"
-    ? [{ id: "maintenance", label: "Maintenance", icon: Wrench }, { id: "movers", label: "Movers", icon: Truck }, { id: "furniture", label: "Furniture", icon: Armchair }, { id: "insurance", label: "Insurance", icon: Umbrella }, { id: "community", label: "Community", icon: MessageSquare }]
-    : [{ id: "maintenance", label: "Maintenance", icon: Wrench }, { id: "movers", label: "Relocation", icon: Truck }, { id: "coworking", label: "Co-working", icon: Laptop }, { id: "insurance", label: "Insurance", icon: Umbrella }];
   const subscriptionPlans = SUBSCRIPTION_PLANS[currentUser?.role === "lister" ? "lister" : "customer"] || SUBSCRIPTION_PLANS.customer;
   const NAV_META = {
     properties: { label: isOwner ? "Market" : "Rooms", icon: Home },
     roommates: { label: "Roommates", icon: Users },
-    living: { label: "Living", icon: Wrench },
+    living: { label: "Contact", icon: MessageSquare },
     list: { label: "My properties", icon: Plus },
-    partners: { label: "Partners", icon: Building2 },
   };
   const navItems = navIdsForRole(currentUser?.role).map((id) => ({ id, ...NAV_META[id] }));
 
@@ -1154,7 +1132,6 @@ export default function BaseraApp() {
               ? (persona === "student" ? "Reach verified students near campuses — no broker, no commission." : "Reach working professionals relocating for work — no broker, no commission.")
               : (persona === "student" ? "A room and a roommate, without the broker." : "Verified rooms and flatmates for professionals relocating for work.")}
           </p>
-          {partner && <p className="mt-2 flex items-center gap-1.5 text-xs font-mono font-bold" style={{ color: "var(--marigold)" }}><Building2 size={13} /> {partner.name} {partner.kind === "company" ? "employee" : "student"} — {partner.perk.toLowerCase()}</p>}
           <p className="mt-2 text-[11px] font-mono" style={{ color: "rgba(237,227,207,0.55)" }}>{describeAccount(currentUser)} · {subscription?.active ? `Site access: ${subscription.plan}` : "Site access: subscription required"}</p>
 
           <div className="flex flex-wrap items-center gap-3 mt-6">
@@ -1319,7 +1296,17 @@ export default function BaseraApp() {
                 </div>
               ))}
             </div>
-            <button onClick={() => setShowMatches(true)} className="w-full mt-2 flex items-center justify-center gap-2 py-2.5 text-sm font-bold uppercase tracking-wide" style={{ background: "var(--marigold)", color: "var(--ink)" }}><Sparkles size={15} /> Find my matches <ArrowRight size={15} /></button>
+            <div>
+              <label className="text-xs font-mono uppercase tracking-wide">Contact number for accepted matches</label>
+              <input type="tel" placeholder="+919876543210" value={profile.contactPhone} onChange={(e) => setProfile((p) => ({ ...p, contactPhone: e.target.value }))} className={field} style={fieldStyle} />
+              <p className="text-[11px] mt-1" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Only shared with another person after you both accept a match request.</p>
+            </div>
+            <div>
+              <label className="text-xs font-mono uppercase tracking-wide">Short introduction (optional)</label>
+              <textarea placeholder="A little about your routine or what kind of flatmate you are..." maxLength={500} value={profile.bio} onChange={(e) => setProfile((p) => ({ ...p, bio: e.target.value }))} className="w-full text-sm px-3 py-2 mt-1 h-16" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
+            </div>
+            {roommateMessage && <p role="status" className="text-xs" style={{ color: roommateMessage.includes("Couldn't") || roommateMessage.includes("Enter") ? "var(--stamp)" : "var(--sage)" }}>{roommateMessage}</p>}
+            <button onClick={publishRoommateProfile} disabled={roommateBusy || !/^\+\d{10,15}$/.test(profile.contactPhone.trim())} className="w-full mt-2 flex items-center justify-center gap-2 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50" style={{ background: "var(--marigold)", color: "var(--ink)" }}>{roommateBusy ? <Loader2 size={15} className="spin" /> : <Sparkles size={15} />} Save profile &amp; find matches <ArrowRight size={15} /></button>
           </div>
         </div>
       )}
@@ -1327,12 +1314,32 @@ export default function BaseraApp() {
       {tab === "roommates" && showMatches && (
         <div className="max-w-2xl mx-auto px-6 sm:px-10 py-8">
           <button onClick={() => setShowMatches(false)} className="flex items-center gap-1 text-sm mb-4 font-mono" style={{ color: "var(--ink)" }}><ChevronLeft size={15} /> Edit preferences</button>
-          <SectionTitle sub={`Ranked by budget, area, food, sleep schedule, tidiness, smoking and ${persona === "student" ? "study" : "work"} style, in ${selectedCity}.`}>Your best matches</SectionTitle>
+          <SectionTitle sub={`Active ${persona === "student" ? "student" : "professional"} profiles in ${selectedCity}, ranked by your preferences. Send a request; numbers stay private until both people accept.`}>Your best matches</SectionTitle>
+          {roommateMessage && <p role="status" className="text-sm mb-4" style={{ color: "var(--stamp)" }}>{roommateMessage}</p>}
+          {roommateRequests.filter((request) => request.direction === "incoming" && request.status === "pending").length > 0 && (
+            <div className="space-y-3 mb-6">
+              <h3 style={{ ...HEAD, fontSize: 20 }}>Roommate requests</h3>
+              {roommateRequests.filter((request) => request.direction === "incoming" && request.status === "pending").map((request) => (
+                <Notice key={request.id} className="p-4 flex items-center justify-between gap-3 flex-wrap">
+                  <div><p className="font-bold text-sm">{request.other.name} wants to connect</p><p className="text-xs mt-1">Accept to share contact numbers with each other.</p></div>
+                  <div className="flex gap-2"><button onClick={() => decideRoommateRequest(request.id, "accepted")} className="px-3 py-1.5 text-xs font-bold uppercase" style={{ background: "var(--sage)", color: "white" }}>Accept</button><button onClick={() => decideRoommateRequest(request.id, "declined")} className="px-3 py-1.5 text-xs font-bold uppercase" style={{ background: "var(--kraft)", color: "var(--ink)" }}>Decline</button></div>
+                </Notice>
+              ))}
+            </div>
+          )}
+          {roommateRequests.filter((request) => request.status === "accepted").length > 0 && (
+            <div className="space-y-3 mb-6">
+              <h3 style={{ ...HEAD, fontSize: 20 }}>Connected roommates</h3>
+              {roommateRequests.filter((request) => request.status === "accepted").map((request) => (
+                <Notice key={request.id} className="p-4 flex items-center justify-between gap-3 flex-wrap"><span className="font-bold text-sm">{request.other.name}</span><a href={`tel:${request.other.contactPhone}`} className="flex items-center gap-1.5 text-sm font-mono font-bold" style={{ color: "var(--sage)" }}><MessageSquare size={14} /> {request.other.contactPhone}</a></Notice>
+              ))}
+            </div>
+          )}
           {matches.length === 0 ? (
             <div className="text-center py-14" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 25%, transparent)" }}>
               <Users className="mx-auto mb-3" size={26} style={{ color: "var(--ink)", opacity: 0.4 }} />
-              <p style={{ ...HEAD, fontSize: 22 }}>No profiles in {selectedCity} yet</p>
-              <p className="text-sm mt-1 max-w-xs mx-auto" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>Basera just launched here — the roommate pool is still growing. Try Delhi NCR, our original pilot city, in the meantime.</p>
+              <p style={{ ...HEAD, fontSize: 22 }}>No other active profiles in {selectedCity} yet</p>
+              <p className="text-sm mt-1 max-w-xs mx-auto" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>New profiles will appear when tenants in this city save their roommate preferences.</p>
             </div>
           ) : (
             <div className="space-y-5">
@@ -1356,6 +1363,12 @@ export default function BaseraApp() {
                       {insight?.text && <p className="flex items-start gap-1.5 text-xs mt-3 p-2" style={{ background: "color-mix(in srgb, var(--marigold) 12%, transparent)", color: "var(--ink)" }}><Wand2 size={12} className="mt-0.5 flex-shrink-0" style={{ color: "var(--marigold)" }} /> {insight.text}</p>}
                       {insight?.error && <p className="text-xs mt-3" style={{ color: "var(--stamp)" }}>Couldn't reach the AI just now — try again.</p>}
                       {!insight?.text && <button onClick={() => getMatchInsight(c)} disabled={insight?.loading} className="flex items-center gap-1.5 text-xs font-mono font-bold uppercase mt-3 px-2.5 py-1 disabled:opacity-60" style={{ background: "color-mix(in srgb, var(--marigold) 15%, transparent)", color: "var(--marigold)" }}>{insight?.loading ? <Loader2 size={12} className="spin" /> : <Wand2 size={12} />} Why we matched</button>}
+                      {(() => {
+                        const request = roommateRequests.find((item) => item.direction === "outgoing" && item.toUserId === c.id);
+                        return request?.status === "accepted"
+                          ? <p className="text-xs mt-3 font-mono font-bold" style={{ color: "var(--sage)" }}>Connected — see contact above</p>
+                          : <button onClick={() => sendRoommateRequest(c.id)} disabled={!!request || roommateBusy} className="mt-3 px-3 py-1.5 text-xs font-bold uppercase disabled:opacity-50" style={{ background: "var(--marigold)", color: "var(--ink)" }}>{request ? "Request sent" : "Request to connect"}</button>;
+                      })()}
                     </div>
                   </Notice>
                 );
@@ -1365,146 +1378,47 @@ export default function BaseraApp() {
         </div>
       )}
 
-      {/* ---------------- Student Living tab ---------------- */}
+      {/* ---------------- Contact and living requests ---------------- */}
       {tab === "living" && (
-        <div className="max-w-3xl mx-auto px-6 sm:px-10 py-8">
-          <SectionTitle sub="Everything after move-in: repairs, moving help, furniture, insurance, and your local community board.">{persona === "student" ? "Student living" : "Living, sorted"}</SectionTitle>
-          <p className="text-xs mb-5 font-mono" style={{ color: "color-mix(in srgb, var(--ink) 45%, transparent)" }}>Piloting in Delhi NCR first — expanding with the city rollout.</p>
-
-          <div className="flex flex-wrap gap-x-5 gap-y-1 mb-6 text-xs font-mono uppercase tracking-wide" style={{ borderBottom: "1px dashed color-mix(in srgb, var(--ink) 25%, transparent)" }}>
-            {livingTabs.map(({ id, label, icon: Icon }) => (
-              <button key={id} onClick={() => setLivingSub(id)} className="flex items-center gap-1.5 pb-2" style={{ color: livingSub === id ? "var(--ink)" : "color-mix(in srgb, var(--ink) 45%, transparent)", borderBottom: livingSub === id ? "2px solid var(--marigold)" : "2px solid transparent" }}><Icon size={13} /> {label}</button>
+        <div className="max-w-2xl mx-auto px-6 sm:px-10 py-8">
+          <SectionTitle sub="Send a request to the right Basera service inbox. The service team will reply to your sign-up email.">Contact &amp; service requests</SectionTitle>
+          <div className="p-5 space-y-4" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <label className="text-xs font-mono uppercase tracking-wide">Service
+                <select value={livingDraft.category} onChange={(e) => setLivingDraft((d) => ({ ...d, category: e.target.value }))} className={field} style={fieldStyle}>
+                  {["maintenance", "movers", "furniture", "insurance", "community", ...(persona === "professional" ? ["coworking"] : [])].map((service) => <option key={service} value={service}>{service === "coworking" ? "Co-working" : service.charAt(0).toUpperCase() + service.slice(1)}</option>)}
+                </select>
+              </label>
+              <label className="text-xs font-mono uppercase tracking-wide">Property (optional)
+                <select value={livingDraft.propertyTitle} onChange={(e) => setLivingDraft((d) => ({ ...d, propertyTitle: e.target.value }))} className={field} style={fieldStyle}><option value="">Not property-specific</option>{properties.map((p) => <option key={p.id} value={p.title}>{p.title} · {p.city}</option>)}</select>
+              </label>
+            </div>
+            <label className="block text-xs font-mono uppercase tracking-wide">Subject
+              <input maxLength={160} placeholder={livingDraft.category === "maintenance" ? "e.g. Water leak in bathroom" : "What do you need help with?"} value={livingDraft.subject} onChange={(e) => setLivingDraft((d) => ({ ...d, subject: e.target.value }))} className={field} style={fieldStyle} />
+            </label>
+            <div>
+              <p className="text-xs font-mono uppercase tracking-wide mb-2">Urgency</p>
+              <div className="flex flex-wrap gap-2">{["Low", "Medium", "High"].map((level) => <button type="button" key={level} onClick={() => setLivingDraft((d) => ({ ...d, urgency: level }))} aria-pressed={livingDraft.urgency === level} className="px-3 py-1.5 text-xs font-mono uppercase" style={{ background: livingDraft.urgency === level ? "var(--ink)" : "var(--kraft)", color: livingDraft.urgency === level ? "var(--kraft)" : "var(--ink)" }}>{level}</button>)}</div>
+              <ul className="text-[11px] mt-2 space-y-1" style={{ color: "color-mix(in srgb, var(--ink) 62%, transparent)" }}><li><b>Low:</b> Can wait; no immediate impact on safety or essential use.</li><li><b>Medium:</b> Needs attention soon; some inconvenience or partial loss of use.</li><li><b>High:</b> Urgent safety issue or essential service/property use is unavailable.</li></ul>
+            </div>
+            <label className="block text-xs font-mono uppercase tracking-wide">Request details
+              <textarea maxLength={3000} placeholder="Describe the issue or service you need..." value={livingDraft.description} onChange={(e) => setLivingDraft((d) => ({ ...d, description: e.target.value }))} className="w-full text-sm px-3 py-2 mt-1 h-28" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
+            </label>
+            {livingMessage && <p role="status" className="text-sm p-3" style={{ background: "var(--kraft)", color: livingMessage.includes("couldn't") || livingMessage.includes("Couldn't") ? "var(--stamp)" : "var(--sage)" }}>{livingMessage}</p>}
+            <button type="button" onClick={submitLivingRequest} disabled={livingBusy || !livingDraft.subject.trim() || !livingDraft.description.trim()} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)" }}>{livingBusy ? "Sending request…" : "Send request"}</button>
+            <p className="text-[11px]" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Your request is saved to your Basera account. When the service inbox is configured, it is emailed there with your email set as reply-to. Replies are handled directly by email.</p>
+          </div>
+          <div className="mt-8 space-y-3">
+            <h3 style={{ ...HEAD, fontSize: 22 }}>My requests</h3>
+            {livingRequests.length === 0 ? <p className="text-sm" style={{ color: "color-mix(in srgb, var(--ink) 58%, transparent)" }}>Requests you send will appear here.</p> : livingRequests.map((request) => (
+              <Notice key={request.id} className="p-4">
+                <div className="flex items-center justify-between gap-2 flex-wrap"><p className="font-bold text-sm">{request.subject}</p><MaintStatusBadge status={request.status || "Received"} /></div>
+                <p className="text-xs mt-1 font-mono uppercase">{request.category} · {request.urgency} urgency · Ref {request.id.slice(0, 8)}</p>
+                <p className="text-sm mt-2" style={{ color: "color-mix(in srgb, var(--ink) 70%, transparent)" }}>{request.description}</p>
+                <p className="text-[11px] mt-2" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Status is updated by the service team. Reply to their email to continue.</p>
+              </Notice>
             ))}
           </div>
-
-          {livingSub === "coworking" && persona === "professional" && (
-            <div className="space-y-4">
-              <p className="text-sm" style={{ color: "color-mix(in srgb, var(--ink) 70%, transparent)" }}>Professionals get desk-day passes and meeting-room credits near your listing area — not bundled for students.</p>
-              {[{ name: "Basera Desk — Koramangala", perk: "4 hot-desk days / month", price: 0 }, { name: "WeWork day pass", perk: "1 day pass with Premium insurance", price: 499 }].map((c, i) => (
-                <Notice key={c.name} i={i} className="p-4 flex items-center justify-between gap-3 flex-wrap">
-                  <div><p className="font-bold text-sm flex items-center gap-2"><Laptop size={14} /> {c.name}</p><p className="text-xs mt-1" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>{c.perk}</p></div>
-                  <span className="font-mono text-sm font-bold">{c.price === 0 ? "Included" : `₹${c.price}`}</span>
-                </Notice>
-              ))}
-            </div>
-          )}
-
-          {livingSub === "maintenance" && (
-            <div>
-              <div className="p-5 space-y-3" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>
-                <div className="grid grid-cols-2 gap-3">
-                  <select value={maintDraft.propertyId} onChange={(e) => setMaintDraft((d) => ({ ...d, propertyId: +e.target.value }))} className={field} style={fieldStyle}>{properties.map((p) => <option key={p.id} value={p.id}>{p.title} ({p.city})</option>)}</select>
-                  <select value={maintDraft.issueType} onChange={(e) => setMaintDraft((d) => ({ ...d, issueType: e.target.value }))} className={field} style={fieldStyle}>{["Plumbing", "Electrical", "Wifi", "Cleaning", "Furniture damage", "Other"].map((t) => <option key={t}>{t}</option>)}</select>
-                </div>
-                <div className="flex gap-2">{["Low", "Medium", "High"].map((u) => <button key={u} onClick={() => setMaintDraft((d) => ({ ...d, urgency: u }))} className="text-xs font-mono uppercase px-3 py-1.5" style={{ background: maintDraft.urgency === u ? "var(--ink)" : "var(--kraft)", color: maintDraft.urgency === u ? "var(--kraft)" : "var(--ink)" }}>{u}</button>)}</div>
-                <textarea placeholder="Describe the issue..." value={maintDraft.description} onChange={(e) => setMaintDraft((d) => ({ ...d, description: e.target.value }))} className="w-full text-sm px-3 py-2 h-20" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
-                <button onClick={submitMaintenance} disabled={!maintDraft.description} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)" }}>Submit request</button>
-              </div>
-              {maintReqs.length > 0 && (
-                <div className="mt-6 space-y-4">
-                  <h3 style={{ ...HEAD, fontSize: 20 }}>My requests</h3>
-                  {maintReqs.map((r, i) => (
-                    <Notice key={r.id} i={i} className="p-4">
-                      <div className="flex items-center justify-between flex-wrap gap-2"><p className="font-bold text-sm">{r.issueType} &middot; {r.propertyTitle}</p><MaintStatusBadge status={r.status} /></div>
-                      <p className="text-sm mt-1" style={{ color: "color-mix(in srgb, var(--ink) 70%, transparent)" }}>{r.description}</p>
-                      <div className="flex items-center justify-between mt-2"><span className="text-[11px] font-mono" style={{ color: "color-mix(in srgb, var(--ink) 45%, transparent)" }}>{r.urgency} urgency &middot; {r.date}</span>{r.status !== "Resolved" && <button onClick={() => advanceMaint(r.id)} className="text-[11px] font-mono font-bold uppercase px-2.5 py-1" style={{ background: "rgba(59,111,166,0.12)", color: "#3B6FA6" }}>Advance status</button>}</div>
-                    </Notice>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {livingSub === "movers" && (
-            <div>
-              <div className="grid sm:grid-cols-3 gap-5 mb-6 pt-2">
-                {MOVERS.map((m, i) => (
-                  <Notice as="button" key={m.id} i={i} onClick={() => setMoverDraft((d) => ({ ...d, moverId: m.id }))} className="text-left p-4 cursor-pointer" style={{ transform: `rotate(${tilt(i)}) ${moverDraft.moverId === m.id ? "scale(1.02)" : ""}`, outline: moverDraft.moverId === m.id ? "2px solid var(--marigold)" : "none" }}>
-                    <p className="font-bold text-sm flex items-center gap-1"><Truck size={14} style={{ color: "var(--ink)" }} /> {m.name}</p>
-                    <p className="text-xs mt-1" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>{m.tagline}</p>
-                    <p className="flex items-center gap-1 text-xs mt-2"><Star size={11} fill="var(--marigold)" style={{ color: "var(--marigold)" }} /> {m.rating}</p>
-                    <p className="font-mono text-sm font-bold mt-2" style={{ color: "var(--ink)" }}>₹{m.local.toLocaleString("en-IN")} <span className="text-[10px] font-normal">local</span></p>
-                  </Notice>
-                ))}
-              </div>
-              <div className="p-5" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>
-                <div className="flex gap-2 mb-3">
-                  <button onClick={() => setMoverDraft((d) => ({ ...d, moveType: "local" }))} className="flex-1 text-sm py-2 font-mono uppercase" style={{ background: moverDraft.moveType === "local" ? "var(--ink)" : "var(--kraft)", color: moverDraft.moveType === "local" ? "var(--kraft)" : "var(--ink)" }}>Local</button>
-                  <button onClick={() => setMoverDraft((d) => ({ ...d, moveType: "intercity" }))} className="flex-1 text-sm py-2 font-mono uppercase" style={{ background: moverDraft.moveType === "intercity" ? "var(--ink)" : "var(--kraft)", color: moverDraft.moveType === "intercity" ? "var(--kraft)" : "var(--ink)" }}>Intercity</button>
-                </div>
-                <input type="date" value={moverDraft.date} onChange={(e) => setMoverDraft((d) => ({ ...d, date: e.target.value }))} className="w-full text-sm px-3 py-2 mb-3" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
-                <button onClick={bookMover} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide" style={{ background: "var(--marigold)", color: "var(--ink)" }}>Book — ₹{(moverDraft.moveType === "local" ? MOVERS.find((m) => m.id === moverDraft.moverId).local : MOVERS.find((m) => m.id === moverDraft.moverId).intercity).toLocaleString("en-IN")}</button>
-              </div>
-              {moverBookings.length > 0 && (
-                <div className="mt-6 space-y-2">
-                  <h3 style={{ ...HEAD, fontSize: 20 }} className="mb-2">My bookings</h3>
-                  {moverBookings.map((b) => <div key={b.id} className="p-3 flex items-center justify-between text-sm" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}><span>{b.mover} &middot; {b.type === "local" ? "Local" : "Intercity"} &middot; {b.date}</span><span className="font-mono font-bold">₹{b.amount.toLocaleString("en-IN")}</span></div>)}
-                </div>
-              )}
-            </div>
-          )}
-
-          {livingSub === "furniture" && (
-            <div>
-              <div className="grid sm:grid-cols-2 gap-3">
-                {FURNITURE.map((f) => (
-                  <div key={f.id} className="p-4 flex items-center justify-between" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>
-                    <div><p className="font-bold text-sm">{f.name}</p><p className="font-mono text-xs mt-0.5" style={{ color: "var(--ink)" }}>₹{f.price}/mo</p></div>
-                    <div className="flex items-center gap-2">
-                      <button onClick={() => updateCart(f.id, -1)} className="w-7 h-7 flex items-center justify-center" style={{ background: "var(--kraft)" }}><Minus size={13} /></button>
-                      <span className="font-mono text-sm w-4 text-center">{cart[f.id] || 0}</span>
-                      <button onClick={() => updateCart(f.id, 1)} className="w-7 h-7 flex items-center justify-center" style={{ background: "var(--marigold)", color: "var(--ink)" }}><Plus size={13} /></button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              {cartCount > 0 && <div className="mt-5 p-4 flex items-center justify-between flex-wrap gap-3" style={{ background: "color-mix(in srgb, var(--marigold) 12%, transparent)", border: "1px dashed var(--marigold)" }}><p className="text-sm font-medium">{cartCount} item{cartCount > 1 ? "s" : ""} &middot; <span className="font-mono font-bold">₹{cartTotal.toLocaleString("en-IN")}/mo</span></p><button onClick={checkoutFurniture} className="px-4 py-2 text-sm font-bold uppercase" style={{ background: "var(--marigold)", color: "var(--ink)" }}>Rent now</button></div>}
-              {rentedItems.length > 0 && (
-                <div className="mt-6">
-                  <h3 style={{ ...HEAD, fontSize: 20 }} className="mb-2">Currently renting</h3>
-                  <div className="space-y-2">{rentedItems.map((r) => <div key={r.id} className="p-3 flex items-center justify-between text-sm" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}><span>{r.name} &times;{r.qty}</span><span className="font-mono font-bold">₹{(r.price * r.qty).toLocaleString("en-IN")}/mo</span></div>)}</div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {livingSub === "insurance" && (
-            <div>
-              {purchasedPlan && <div className="p-3 mb-4 flex items-center gap-2 text-sm font-bold" style={{ background: "color-mix(in srgb, var(--sage) 12%, transparent)", color: "var(--sage)" }}><CheckCircle2 size={15} /> Active plan: {purchasedPlan.name} — covered up to {purchasedPlan.cover}</div>}
-              <div className="grid sm:grid-cols-3 gap-5 pt-2">
-                {INSURANCE_PLANS.map((plan, i) => (
-                  <Notice key={plan.id} i={i} className="p-4 flex flex-col" pinColor="var(--sage)" style={{ transform: `rotate(${tilt(i)})`, outline: purchasedPlan?.id === plan.id ? "2px solid var(--sage)" : "none" }}>
-                    <p style={{ ...HEAD, fontSize: 20 }}>{plan.name}</p>
-                    <p className="font-mono text-xl font-bold mt-1" style={{ color: "var(--ink)" }}>₹{plan.price}<span className="text-xs font-normal">/mo</span></p>
-                    <p className="text-xs mt-1" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>Covers up to {plan.cover}</p>
-                    <ul className="text-xs mt-3 space-y-1.5 flex-1">{plan.points.map((pt) => <li key={pt} className="flex items-start gap-1.5"><CheckCircle2 size={12} className="mt-0.5 flex-shrink-0" style={{ color: "var(--sage)" }} /> {pt}</li>)}</ul>
-                    <button onClick={() => buyInsurance(plan)} disabled={purchasedPlan?.id === plan.id} className="w-full mt-4 py-2 text-xs font-bold uppercase disabled:opacity-50" style={{ background: "var(--marigold)", color: "var(--ink)" }}>{purchasedPlan?.id === plan.id ? "Active" : "Choose plan"}</button>
-                  </Notice>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {livingSub === "community" && (
-            <div>
-              <div className="p-4 mb-6" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>
-                <textarea placeholder="Share something with the community — an event, a question, an item to sell..." value={postDraft.text} onChange={(e) => setPostDraft((d) => ({ ...d, text: e.target.value }))} className="w-full text-sm px-3 py-2 h-16" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
-                <div className="flex items-center justify-between mt-2">
-                  <div className="flex gap-1.5">{["General", "Event", "Help", "Marketplace"].map((t) => <button key={t} onClick={() => setPostDraft((d) => ({ ...d, tag: t }))} className="text-[11px] font-mono font-bold uppercase px-2.5 py-1" style={{ background: postDraft.tag === t ? tagColor[t] : "var(--kraft)", color: postDraft.tag === t ? "white" : "var(--ink)" }}>{t}</button>)}</div>
-                  <button onClick={submitPost} disabled={!postDraft.text.trim()} className="flex items-center gap-1.5 text-xs font-bold uppercase px-3 py-1.5 disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)" }}><Send size={12} /> Post</button>
-                </div>
-              </div>
-              <div className="space-y-4">
-                {posts.map((p, i) => (
-                  <Notice key={p.id} i={i} className="p-4">
-                    <div className="flex items-center gap-2 flex-wrap"><span className="font-bold text-sm">{p.author}</span><span className="text-[10px] font-mono font-bold uppercase px-2 py-0.5" style={{ background: tagColor[p.tag], color: "white" }}>{p.tag}</span><span className="text-[11px] font-mono" style={{ color: "color-mix(in srgb, var(--ink) 40%, transparent)" }}>{p.date}</span></div>
-                    <p className="text-sm mt-1.5" style={{ color: "color-mix(in srgb, var(--ink) 80%, transparent)" }}>{p.text}</p>
-                    <button onClick={() => likePost(p.id)} className="flex items-center gap-1 text-xs mt-2" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}><Heart size={13} /> {p.likes}</button>
-                  </Notice>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -1594,51 +1508,6 @@ export default function BaseraApp() {
         </div>
       )}
 
-      {/* ---------------- Partners tab ---------------- */}
-      {tab === "partners" && (
-        <div className="max-w-2xl mx-auto px-6 sm:px-10 py-8">
-          {persona === "professional" ? (
-            <>
-              <SectionTitle sub="Verify with your work email and office ID domain — corporate partners, not colleges.">Company partnerships</SectionTitle>
-              <div className="p-5 mb-6" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>
-                <label className="text-xs font-mono uppercase tracking-wide" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>Work email (office ID)</label>
-                <div className="flex gap-2 mt-1"><input placeholder="you@infosys.com" value={officeEmail} onChange={(e) => setOfficeEmail(e.target.value)} className={field} style={fieldStyle} /><button type="button" onClick={verifyOfficeEmail} className="px-4 py-2 text-sm font-bold uppercase" style={{ background: "var(--marigold)", color: "var(--ink)" }}>Verify</button></div>
-                {partner?.kind === "company" && <p className="flex items-center gap-1.5 text-sm mt-3" style={{ color: "var(--sage)" }}><CheckCircle2 size={15} /> Verified with {partner.name} — {partner.perk.toLowerCase()}.</p>}
-                {officeEmail && partner?.kind !== "company" && <p className="text-sm mt-3" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>That domain isn't a partner company yet — try one listed below.</p>}
-              </div>
-              <h3 style={{ ...HEAD, fontSize: 20 }} className="mb-3">Partner companies</h3>
-              <div className="space-y-4">
-                {PARTNER_COMPANIES.map((c, i) => (
-                  <Notice key={c.domain} i={i} className="p-4 flex items-center gap-4" pinColor={partner?.domain === c.domain ? "var(--sage)" : undefined} style={{ transform: `rotate(${tilt(i)})`, outline: partner?.domain === c.domain ? "2px solid var(--sage)" : "none" }}>
-                    <div className="w-11 h-11 flex items-center justify-center flex-shrink-0" style={{ background: "var(--panel)" }}><Briefcase size={18} style={{ color: "var(--marigold)" }} /></div>
-                    <div><p className="font-bold text-sm">{c.name}</p><p className="text-xs mt-0.5" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>{c.perk} &middot; <span className="font-mono">@{c.domain}</span></p></div>
-                  </Notice>
-                ))}
-              </div>
-            </>
-          ) : (
-            <>
-              <SectionTitle sub="Students verify a college email — perks differ from the professional corporate program.">College partnerships</SectionTitle>
-              <div className="p-5 mb-6" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>
-                <label className="text-xs font-mono uppercase tracking-wide" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>College email</label>
-                <div className="flex gap-2 mt-1"><input placeholder="you@du.ac.in" value={collegeEmail} onChange={(e) => setCollegeEmail(e.target.value)} className={field} style={fieldStyle} /><button type="button" onClick={verifyCollegeEmail} className="px-4 py-2 text-sm font-bold uppercase" style={{ background: "var(--marigold)", color: "var(--ink)" }}>Verify</button></div>
-                {partner?.kind === "college" && <p className="flex items-center gap-1.5 text-sm mt-3" style={{ color: "var(--sage)" }}><CheckCircle2 size={15} /> Verified with {partner.name} — {partner.perk.toLowerCase()}.</p>}
-                {collegeEmail && partner?.kind !== "college" && <p className="text-sm mt-3" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>That domain isn't a partner college yet — try one listed below.</p>}
-              </div>
-              <h3 style={{ ...HEAD, fontSize: 20 }} className="mb-3">Partner colleges</h3>
-              <div className="space-y-4">
-                {PARTNER_COLLEGES.map((c, i) => (
-                  <Notice key={c.domain} i={i} className="p-4 flex items-center gap-4" pinColor={partner?.domain === c.domain ? "var(--sage)" : undefined} style={{ transform: `rotate(${tilt(i)})`, outline: partner?.domain === c.domain ? "2px solid var(--sage)" : "none" }}>
-                    <div className="w-11 h-11 flex items-center justify-center flex-shrink-0" style={{ background: "var(--panel)" }}><Building2 size={18} style={{ color: "var(--marigold)" }} /></div>
-                    <div><p className="font-bold text-sm">{c.name}</p><p className="text-xs mt-0.5" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>{c.perk} &middot; <span className="font-mono">@{c.domain}</span></p></div>
-                  </Notice>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
       {/* property detail modal */}
       {selected && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6 overflow-y-auto" style={{ background: "rgba(20,26,34,0.6)" }} onClick={() => { setSelected(null); setReviewDraft({ rating: 0, text: "" }); }}>
@@ -1669,7 +1538,7 @@ export default function BaseraApp() {
               {isOwner ? (
                 <p className="mt-5 text-xs font-mono p-3" style={{ background: "var(--kraft)", border: "1px dashed color-mix(in srgb, var(--ink) 25%, transparent)", borderRadius: 4, color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>OWNER VIEW — tenants see the reserve &amp; review options here.</p>
               ) : (<>
-              <button onClick={() => reserveRoom(selected)} disabled={reserved[selected.id]} className="w-full mt-5 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-60" style={{ background: reserved[selected.id] ? "var(--sage)" : "var(--marigold)", color: reserved[selected.id] ? "white" : "var(--ink)" }}>{reserved[selected.id] ? "Reserved — owner notified" : partner ? `Reserve room — free with ${partner.name}` : `Reserve room — pay ₹${TOKEN_AMOUNT} token`}</button>
+              <button onClick={() => reserveRoom(selected)} disabled={reserved[selected.id]} className="w-full mt-5 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-60" style={{ background: reserved[selected.id] ? "var(--sage)" : "var(--marigold)", color: reserved[selected.id] ? "white" : "var(--ink)" }}>{reserved[selected.id] ? "Reserved — owner notified" : `Reserve room — pay ₹${TOKEN_AMOUNT} token`}</button>
               {reserved[selected.id] && !signedIds[selected.id] && <button onClick={() => setAgreementFor(selected)} className="w-full mt-2 flex items-center justify-center gap-1.5 py-2 text-xs font-bold uppercase" style={{ background: "var(--kraft)", color: "var(--ink)" }}><FileText size={13} /> Download demo reservation summary</button>}
               {signedIds[selected.id] && <p className="flex items-center justify-center gap-1.5 text-xs mt-2" style={{ color: "var(--sage)" }}><CheckCircle2 size={13} /> Demo summary downloaded</p>}
               </>)}
