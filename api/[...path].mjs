@@ -195,6 +195,52 @@ export default async function handler(req, res) {
       return response(res, 200, { ok: true });
     }
 
+    if (path === '/api/reservations' && req.method === 'GET') {
+      const rows = await sql`SELECT property_id, summary_downloaded_at FROM basera_reservations
+        WHERE user_id = ${account.user_id || account.phone} ORDER BY reserved_at DESC`;
+      return response(res, 200, { reservations: rows.map((row) => ({ propertyId: row.property_id, summaryDownloaded: !!row.summary_downloaded_at })) });
+    }
+    if (path === '/api/reservations' && req.method === 'POST') {
+      if (account.role !== 'customer') return response(res, 403, { error: 'Only tenants can reserve a listing.' });
+      const { propertyId } = await readBody(req);
+      const id = String(propertyId || '').trim();
+      if (!id || id.length > 100 || !/^[a-zA-Z0-9_-]+$/.test(id)) return response(res, 400, { error: 'A valid listing is required.' });
+      await sql`INSERT INTO basera_reservations (user_id, property_id) VALUES (${account.user_id || account.phone}, ${id})
+        ON CONFLICT (user_id, property_id) DO NOTHING`;
+      return response(res, 201, { reservation: { propertyId: id } });
+    }
+    const summaryDownload = path.match(/^\/api\/reservations\/([^/]+)\/summary$/);
+    if (req.method === 'POST' && summaryDownload) {
+      const id = decodeURIComponent(summaryDownload[1]);
+      const rows = await sql`UPDATE basera_reservations SET summary_downloaded_at = now()
+        WHERE user_id = ${account.user_id || account.phone} AND property_id = ${id} AND summary_downloaded_at IS NULL
+        RETURNING property_id`;
+      if (rows.length) return response(res, 200, { allowed: true });
+      const existing = await sql`SELECT summary_downloaded_at FROM basera_reservations
+        WHERE user_id = ${account.user_id || account.phone} AND property_id = ${id}`;
+      return existing.length
+        ? response(res, 409, { allowed: false, error: 'The demo summary has already been downloaded for this listing.' })
+        : response(res, 403, { allowed: false, error: 'Reserve this listing before downloading its summary.' });
+    }
+
+    const listingReviews = path.match(/^\/api\/properties\/([^/]+)\/reviews?$/);
+    if (listingReviews && req.method === 'GET') {
+      const propertyId = decodeURIComponent(listingReviews[1]);
+      const rows = await sql`SELECT data FROM basera_listing_reviews WHERE property_id = ${propertyId} ORDER BY created_at DESC`;
+      return response(res, 200, { reviews: rows.map((row) => row.data) });
+    }
+    if (listingReviews && req.method === 'POST') {
+      if (account.role !== 'customer') return response(res, 403, { error: 'Only tenants can review listings.' });
+      const propertyId = decodeURIComponent(listingReviews[1]);
+      const reservation = await sql`SELECT 1 FROM basera_reservations WHERE user_id = ${account.user_id || account.phone} AND property_id = ${propertyId}`;
+      if (!reservation.length) return response(res, 403, { error: 'Reserve this listing before leaving a review.' });
+      const input = await readBody(req);
+      if (!(input.rating >= 1 && input.rating <= 5)) return response(res, 400, { error: 'Choose a rating from 1 to 5.' });
+      const review = { id: randomUUID(), author: account.name, rating: Number(input.rating), text: String(input.text || 'No comment left.').trim().slice(0, 1500), date: new Date().toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }) };
+      await sql`INSERT INTO basera_listing_reviews (property_id, user_id, data) VALUES (${propertyId}, ${account.user_id || account.phone}, ${JSON.stringify(review)}::jsonb)`;
+      return response(res, 201, { review });
+    }
+
     if (path.startsWith('/api/roommates')) {
       if (!account.user_id) return response(res, 403, { error: 'Roommate matching requires a verified email account.' });
       if (req.method === 'GET' && path === '/api/roommates/profile') {
@@ -307,8 +353,11 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'GET' && path === '/api/properties') {
-      const rows = await sql`SELECT data FROM basera_properties ORDER BY created_at DESC`;
-      return response(res, 200, { properties: rows.map((row) => row.data) });
+      const rows = await sql`SELECT p.data, COALESCE(jsonb_agg(r.data ORDER BY r.created_at DESC) FILTER (WHERE r.id IS NOT NULL), '[]'::jsonb) AS activity_reviews
+        FROM basera_properties p LEFT JOIN basera_listing_reviews r ON r.property_id = p.id::text
+        GROUP BY p.id ORDER BY p.created_at DESC`;
+      const properties = rows.map((row) => ({ ...row.data, reviews: [...(row.activity_reviews || []), ...(row.data.reviews || [])] }));
+      return response(res, 200, { properties });
     }
     if (req.method === 'POST' && path === '/api/properties') {
       if (account.role !== 'lister' || !account.subscription_active) return response(res, 403, { error: 'An active owner subscription is required to publish listings.' });
@@ -322,23 +371,15 @@ export default async function handler(req, res) {
       return response(res, 201, { listing });
     }
 
-    const property = path.match(/^\/api\/properties\/([0-9a-f-]+)(?:\/(review|verify|boost))?$/i);
+    const property = path.match(/^\/api\/properties\/([0-9a-f-]+)(?:\/(verify|boost))?$/i);
     if (property && req.method === 'PATCH') {
       const [row] = await sql`SELECT data, owner_phone FROM basera_properties WHERE id = ${property[1]}::uuid`;
       if (!row) return response(res, 404, { error: 'Listing not found.' });
       const listing = row.data;
       const action = property[2];
-      if (action === 'review') {
-        if (account.role !== 'customer') return response(res, 403, { error: 'Only tenants can review listings.' });
-        const input = await readBody(req);
-        if (!(input.rating >= 1 && input.rating <= 5) || !String(input.text || '').trim()) return response(res, 400, { error: 'A rating and review are required.' });
-        listing.reviews = Array.isArray(listing.reviews) ? listing.reviews : [];
-        listing.reviews.unshift({ id: randomUUID(), author: account.name, rating: input.rating, text: String(input.text).slice(0, 1500), date: new Date().toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }) });
-      } else {
-        if (account.role !== 'lister' || row.owner_phone !== account.phone) return response(res, 403, { error: 'Only the listing owner can update it.' });
-        if (action === 'verify') listing.status = 'verified';
-        if (action === 'boost') listing.premium = true;
-      }
+      if (account.role !== 'lister' || row.owner_phone !== account.phone) return response(res, 403, { error: 'Only the listing owner can update it.' });
+      if (action === 'verify') listing.status = 'verified';
+      if (action === 'boost') listing.premium = true;
       await sql`UPDATE basera_properties SET data = ${JSON.stringify(listing)}::jsonb WHERE id = ${property[1]}::uuid`;
       return response(res, 200, { listing });
     }

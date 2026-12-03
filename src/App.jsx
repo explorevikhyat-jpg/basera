@@ -344,8 +344,11 @@ function PaymentModal({ info, onClose, onSuccess }) {
   );
 }
 
-function AgreementModal({ property, studentName, setStudentName, onClose, onDownloaded }) {
+function AgreementModal({ property, studentName, setStudentName, onClose, onDownloaded, downloaded }) {
   const [agreed, setAgreed] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
+  useEffect(() => { setAgreed(false); setDownloadError(""); setDownloading(false); }, [property?.id]);
   if (!property) return null;
   const today = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
   const text = `BASERA — DIGITAL RENTAL INTEREST AGREEMENT (DEMO, NON-BINDING)
@@ -370,6 +373,17 @@ This is an unsigned, non-binding demo summary generated on ${today}.`;
     a.href = url; a.download = `${property.title.replace(/\s+/g, "-")}-reservation-summary.txt`; a.click();
     URL.revokeObjectURL(url);
   }
+  async function downloadOnce() {
+    if (downloaded || downloading) return;
+    setDownloading(true); setDownloadError("");
+    try {
+      const allowed = await onDownloaded();
+      if (!allowed) { setDownloadError("This demo summary has already been downloaded for this listing."); return; }
+      download();
+      onClose();
+    } catch (error) { setDownloadError(error.message || "Could not record this download. Try again."); }
+    finally { setDownloading(false); }
+  }
   return (
     <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-6" style={{ background: "rgba(20,26,34,0.6)" }} onClick={onClose}>
       <div className="w-full sm:max-w-md overflow-hidden max-h-[90vh] flex flex-col" style={{ background: "var(--paper)", borderRadius: 4, boxShadow: "0 20px 40px -10px rgba(0,0,0,0.4)" }} onClick={(e) => e.stopPropagation()}>
@@ -382,7 +396,8 @@ This is an unsigned, non-binding demo summary generated on ${today}.`;
           <pre className="text-xs whitespace-pre-wrap p-3 font-mono" style={{ background: "var(--kraft)", color: "var(--ink)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>{text}</pre>
           <p className="text-xs mt-3" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>This is not a rental contract or proof of payment. A real rental agreement needs complete terms and review for the property’s location.</p>
           <label className="flex items-center gap-2 text-sm mt-3"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> I understand this is an unsigned demo summary, not a rental contract</label>
-          <button disabled={!agreed || !studentName} onClick={() => { download(); onDownloaded(); onClose(); }} className="w-full mt-4 flex items-center justify-center gap-2 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)", borderRadius: 3 }}><Download size={15} /> Download demo summary</button>
+          {downloadError && <p role="alert" className="text-xs mt-3" style={{ color: "var(--stamp)" }}>{downloadError}</p>}
+          {downloaded ? <p className="text-xs mt-4 font-bold" style={{ color: "var(--sage)" }}>This reservation summary has already been downloaded once.</p> : <button disabled={!agreed || !studentName || downloading} onClick={downloadOnce} className="w-full mt-4 flex items-center justify-center gap-2 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)", borderRadius: 3 }}><Download size={15} /> {downloading ? "Recording download…" : "Download demo summary once"}</button>}
         </div>
       </div>
     </div>
@@ -839,7 +854,7 @@ export default function BaseraApp() {
 
   const [properties, setProperties] = useState(() => baseraDb.loadProperties(SEED_PROPERTIES).map((p) => { const { photos, img, ...listing } = p; return { ...listing, ...(listing.ac === undefined && SEED_PROPERTIES.find((sp) => sp.id === p.id)?.ac ? { ac: SEED_PROPERTIES.find((sp) => sp.id === p.id).ac } : {}) }; }));
   useEffect(() => { baseraDb.saveProperties(properties); }, [properties]); // listing records persist without image payloads
-  useEffect(() => { if (currentUser?.id) api("/properties").then(({ properties: remote }) => { if (remote?.length) setProperties(remote.map(({ photos, img, ...listing }) => listing)); }).catch(() => {}); }, [currentUser?.id]);
+  useEffect(() => { if (currentUser?.id) api("/properties").then(({ properties: remote }) => { if (remote?.length) setProperties((local) => { const byId = new Map(local.map((listing) => [String(listing.id), listing])); remote.forEach(({ photos, img, ...listing }) => byId.set(String(listing.id), listing)); return [...byId.values()]; }); }).catch(() => {}); }, [currentUser?.id]);
   const [filters, setFilters] = useState({ area: "All", type: "All", gender: "Any", maxRent: 22000, verifiedOnly: false, wfhOnly: false, ac: "Any", query: "", savedOnly: false });
   const [selected, setSelected] = useState(null);
   const [subscriptionPromptOpen, setSubscriptionPromptOpen] = useState(false);
@@ -851,11 +866,64 @@ export default function BaseraApp() {
   const [reviewDraft, setReviewDraft] = useState({ rating: 0, text: "" });
   const [reservationRecords, setReservationRecords] = useState(() => baseraDb.loadJson("data:reservations", {}));
   const reserved = reservationRecords[currentUser?.id] || {};
+  const [summaryDownloads, setSummaryDownloads] = useState(() => baseraDb.loadJson("data:summary-downloads", {}));
+  const downloadedSummaries = summaryDownloads[currentUser?.id] || {};
+  const [reservationMessage, setReservationMessage] = useState("");
+  const [reviewMessage, setReviewMessage] = useState("");
   useEffect(() => { baseraDb.saveJson("data:reservations", reservationRecords); }, [reservationRecords]);
+  useEffect(() => { baseraDb.saveJson("data:summary-downloads", summaryDownloads); }, [summaryDownloads]);
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let cancelled = false;
+    (async () => {
+      const legacy = reservationRecords[currentUser.id] || {};
+      for (const propertyId of Object.keys(legacy).filter((id) => legacy[id])) {
+        try { await api("/reservations", { method: "POST", body: JSON.stringify({ propertyId }) }); } catch {}
+      }
+      const { reservations: remoteReservations } = await api("/reservations");
+      if (cancelled) return;
+      const userReservations = {};
+      const downloads = {};
+      (remoteReservations || []).forEach(({ propertyId, summaryDownloaded }) => {
+        userReservations[propertyId] = true;
+        if (summaryDownloaded) downloads[propertyId] = true;
+      });
+      setReservationRecords((records) => ({ ...records, [currentUser.id]: userReservations }));
+      setSummaryDownloads((records) => ({ ...records, [currentUser.id]: downloads }));
+    })().catch((error) => { if (!cancelled) setReservationMessage(error.message || "Could not load reservation records."); });
+    return () => { cancelled = true; };
+  }, [currentUser?.id]);
   function markReserved(propertyId) {
     if (!currentUser?.id) return;
     setReservationRecords((records) => ({ ...records, [currentUser.id]: { ...(records[currentUser.id] || {}), [propertyId]: true } }));
   }
+  async function downloadReservationSummary(propertyId) {
+    try {
+      const { allowed } = await api(`/reservations/${encodeURIComponent(propertyId)}/summary`, { method: "POST", body: JSON.stringify({}) });
+      if (allowed && currentUser?.id) setSummaryDownloads((records) => ({ ...records, [currentUser.id]: { ...(records[currentUser.id] || {}), [propertyId]: true } }));
+      return !!allowed;
+    } catch (error) {
+      if (error.message?.includes("already been downloaded") && currentUser?.id) {
+        setSummaryDownloads((records) => ({ ...records, [currentUser.id]: { ...(records[currentUser.id] || {}), [propertyId]: true } }));
+      }
+      throw error;
+    }
+  }
+  useEffect(() => {
+    if (!selected?.id || !currentUser?.id) return;
+    let cancelled = false;
+    api(`/properties/${encodeURIComponent(selected.id)}/reviews`).then(({ reviews: savedReviews }) => {
+      if (cancelled || !savedReviews?.length) return;
+      const merge = (existing = []) => {
+        const byId = new Map(existing.map((review) => [String(review.id), review]));
+        savedReviews.forEach((review) => byId.set(String(review.id), review));
+        return [...byId.values()];
+      };
+      setProperties((listings) => listings.map((listing) => String(listing.id) === String(selected.id) ? { ...listing, reviews: merge(listing.reviews) } : listing));
+      setSelected((listing) => listing && String(listing.id) === String(selected.id) ? { ...listing, reviews: merge(listing.reviews) } : listing);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [selected?.id, currentUser?.id]);
   const [payment, setPayment] = useState(null);
 
   const [profile, setProfile] = useState({ area: "Kamla Nagar", budget: 9000, gender: "Female", food: "Veg", sleep: "Early bird", clean: "Very tidy", smoking: "No", study: "Quiet focus", contactPhone: "", bio: "" });
@@ -883,7 +951,6 @@ export default function BaseraApp() {
 
   const [studentName, setStudentName] = useState("");
   const [agreementFor, setAgreementFor] = useState(null);
-  const [signedIds, setSignedIds] = useState({});
   const [aiRec, setAiRec] = useState({ loading: false, text: "", error: false });
 
   const [livingDraft, setLivingDraft] = useState({ category: "maintenance", subject: "", propertyTitle: "", urgency: "Medium", description: "" });
@@ -961,9 +1028,13 @@ export default function BaseraApp() {
 
   async function submitReview() {
     if (!reviewDraft.rating || !selected || !reserved[selected.id]) return;
-    const review = { id: Date.now(), author: currentUser.name, rating: reviewDraft.rating, text: reviewDraft.text || "No comment left.", date: "Just now" };
-    setProperties((prev) => prev.map((p) => (p.id === selected.id ? { ...p, reviews: [review, ...p.reviews] } : p)));
-    setSelected((s) => ({ ...s, reviews: [review, ...s.reviews] }));
+    setReviewMessage("");
+    let review;
+    try {
+      ({ review } = await api(`/properties/${encodeURIComponent(selected.id)}/reviews`, { method: "POST", body: JSON.stringify(reviewDraft) }));
+    } catch (error) { setReviewMessage(error.message || "Could not save this review."); return; }
+    setProperties((prev) => prev.map((p) => (String(p.id) === String(selected.id) ? { ...p, reviews: [review, ...(p.reviews || [])] } : p)));
+    setSelected((s) => ({ ...s, reviews: [review, ...(s.reviews || [])] }));
     setReviewDraft({ rating: 0, text: "" });
   }
 
@@ -988,7 +1059,14 @@ export default function BaseraApp() {
   async function verifyListing(id) { try { const { listing } = await api(`/properties/${id}/verify`, { method: "PATCH" }); setProperties((prev) => prev.map((p) => p.id === id ? listing : p)); } catch (e) { setAuthError(e.message); } }
   function boostToPremium(id) { setPayment({ label: "Boost this listing to Featured for 30 days", amount: PREMIUM_FEE, successText: "Your listing is now Featured and pinned to the top of search results.", onDone: async () => { try { const { listing } = await api(`/properties/${id}/boost`, { method: "PATCH" }); setProperties((prev) => prev.map((p) => p.id === id ? listing : p)); } catch (e) { setAuthError(e.message); } } }); }
   function reserveRoom(property) {
-    setPayment({ label: "Reserve this room with a ₹500 token", amount: TOKEN_AMOUNT, successText: "Demo reservation recorded. No payment was taken; payment confirmation will be added when a gateway is connected.", onDone: () => { markReserved(property.id); setAgreementFor(property); } });
+    setReservationMessage("");
+    setPayment({ label: "Reserve this room with a ₹500 token", amount: TOKEN_AMOUNT, successText: "Demo reservation recorded. No payment was taken; payment confirmation will be added when a gateway is connected.", onDone: async () => {
+      try {
+        await api("/reservations", { method: "POST", body: JSON.stringify({ propertyId: String(property.id) }) });
+        markReserved(property.id);
+        setAgreementFor(property);
+      } catch (error) { setReservationMessage(error.message || "Could not save this reservation."); }
+    } });
   }
 
   async function getMatchInsight(candidate) {
@@ -1235,7 +1313,7 @@ export default function BaseraApp() {
                 return (
                   <Notice key={p.id} i={i} onClick={() => openListing(p)} aria-label={`${p.title}, ₹${p.rent} per month. Open details`} className="text-left flex flex-col">
                     {p.premium && <Stamp color="var(--marigold)" rotate={7} style={{ position: "absolute", top: -10, right: -6, background: "var(--paper)" }}><Award size={10} /> Featured</Stamp>}
-                    {signedIds[p.id] && <span className="absolute top-2 right-2 z-10"><FileText size={14} style={{ color: "var(--sage)" }} /></span>}
+                    {downloadedSummaries[p.id] && <span className="absolute top-2 right-2 z-10"><FileText size={14} style={{ color: "var(--sage)" }} /></span>}
                     <div className="relative h-28 flex items-center justify-center overflow-hidden" style={{ background: "var(--panel)", borderRadius: "5px 5px 0 0" }}>
                       <Home size={30} style={{ color: "var(--marigold)" }} aria-hidden="true" />
                       {!isOwner && <button type="button" onClick={(e) => { e.stopPropagation(); toggleFavorite(p.id); }} aria-pressed={favorites.includes(p.id)} aria-label={favorites.includes(p.id) ? `Remove ${p.title} from saved` : `Save ${p.title}`} className="icon-hover-btn absolute top-3 right-3 p-2 z-20" style={{ background: "rgba(0,0,0,0.45)", color: "#fff", backdropFilter: "blur(6px)" }}>
@@ -1545,8 +1623,9 @@ export default function BaseraApp() {
                 <p className="mt-5 text-xs font-mono p-3" style={{ background: "var(--kraft)", border: "1px dashed color-mix(in srgb, var(--ink) 25%, transparent)", borderRadius: 4, color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>OWNER VIEW — tenants see the reserve &amp; review options here.</p>
               ) : (<>
               <button onClick={() => reserveRoom(selected)} disabled={reserved[selected.id]} className="w-full mt-5 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-60" style={{ background: reserved[selected.id] ? "var(--sage)" : "var(--marigold)", color: reserved[selected.id] ? "white" : "var(--ink)" }}>{reserved[selected.id] ? "Reserved — owner notified" : `Reserve room — pay ₹${TOKEN_AMOUNT} token`}</button>
-              {reserved[selected.id] && !signedIds[selected.id] && <button onClick={() => setAgreementFor(selected)} className="w-full mt-2 flex items-center justify-center gap-1.5 py-2 text-xs font-bold uppercase" style={{ background: "var(--kraft)", color: "var(--ink)" }}><FileText size={13} /> Download demo reservation summary</button>}
-              {signedIds[selected.id] && <p className="flex items-center justify-center gap-1.5 text-xs mt-2" style={{ color: "var(--sage)" }}><CheckCircle2 size={13} /> Demo summary downloaded</p>}
+              {reservationMessage && <p role="alert" className="text-xs mt-2" style={{ color: "var(--stamp)" }}>{reservationMessage}</p>}
+              {reserved[selected.id] && !downloadedSummaries[selected.id] && <button onClick={() => setAgreementFor(selected)} className="w-full mt-2 flex items-center justify-center gap-1.5 py-2 text-xs font-bold uppercase" style={{ background: "var(--kraft)", color: "var(--ink)" }}><FileText size={13} /> Download demo reservation summary once</button>}
+              {downloadedSummaries[selected.id] && <p className="flex items-center justify-center gap-1.5 text-xs mt-2" style={{ color: "var(--sage)" }}><CheckCircle2 size={13} /> Demo summary downloaded once</p>}
               </>)}
 
               <div className="mt-6 pt-5" style={{ borderTop: "1px dashed color-mix(in srgb, var(--ink) 20%, transparent)" }}>
@@ -1565,6 +1644,7 @@ export default function BaseraApp() {
                   <p className="text-xs font-mono uppercase tracking-wide mb-2" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>Leave a review</p>
                   <StarPicker value={reviewDraft.rating} onChange={(n) => setReviewDraft((d) => ({ ...d, rating: n }))} />
                   <textarea placeholder="How was the room?" value={reviewDraft.text} onChange={(e) => setReviewDraft((d) => ({ ...d, text: e.target.value }))} className="w-full text-sm px-3 py-2 mt-2 h-16" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--paper)" }} />
+                  {reviewMessage && <p role="alert" className="text-xs mt-2" style={{ color: "var(--stamp)" }}>{reviewMessage}</p>}
                   <button onClick={submitReview} disabled={!reviewDraft.rating} className="mt-2 px-4 py-1.5 text-xs font-bold uppercase disabled:opacity-40" style={{ background: "var(--panel)", color: "var(--panel-text)" }}>Post review</button>
                 </div>}
                 {!isOwner && !reserved[selected.id] && <p className="mt-4 text-xs p-3" style={{ background: "var(--kraft)", color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>Reserve this room before leaving a review. A completed stay is not required.</p>}
@@ -1575,7 +1655,7 @@ export default function BaseraApp() {
       )}
 
       <PaymentModal info={payment} onClose={() => setPayment(null)} onSuccess={() => payment?.onDone?.()} />
-      <AgreementModal property={agreementFor} studentName={studentName} setStudentName={setStudentName} onClose={() => setAgreementFor(null)} onDownloaded={() => setSignedIds((prev) => ({ ...prev, [agreementFor.id]: true }))} />
+      <AgreementModal property={agreementFor} studentName={studentName} setStudentName={setStudentName} downloaded={!!downloadedSummaries[agreementFor?.id]} onClose={() => setAgreementFor(null)} onDownloaded={() => downloadReservationSummary(String(agreementFor.id))} />
       <SiteSubscriptionModal open={subscriptionPromptOpen} onClose={() => { setSubscriptionPromptOpen(false); setListingAfterSubscription(null); }} plans={SUBSCRIPTION_PLANS.customer} subBusy={subBusy} onActivate={activateSubscription} />
 
       <div className="basera-footer text-center py-8 mt-8 text-xs font-mono" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)", borderTop: "1px solid color-mix(in srgb, var(--ink) 10%, transparent)" }}>
