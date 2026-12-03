@@ -36,7 +36,7 @@ If a service inbox or Resend setting is missing, Basera still stores the request
 
 ## Publish updates
 
-Pushes to the contribution branch are available to collaborators and can generate Vercel Preview Deployments when the GitHub integration is enabled. Production deployment depends on the Vercel project’s configured production branch; merge the reviewed changes into that branch to publish them to the live site.
+Changes are committed and pushed to `main` when the project owner has granted direct write access. With Vercel’s GitHub integration, pushes to its configured production branch trigger a deployment; check the Vercel deployment page to confirm it completed. Preview deployments depend on the project’s branch settings.
 
 ## Protect credentials
 

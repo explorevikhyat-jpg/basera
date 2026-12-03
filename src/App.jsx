@@ -709,6 +709,9 @@ export default function BaseraApp() {
       setAuthError("");
       setCurrentUser({ id: user.id, email: user.email, name: metadata.full_name || user.email?.split("@")[0] || "Basera member", role, persona: userPersona });
       setSubscription(baseraDb.loadJson(`subscription:${user.id}`, { active: false, plan: null }));
+      api("/me").then(({ account }) => {
+        if (account?.subscriptionActive) setSubscription({ active: true, plan: account.plan || "Active" });
+      }).catch(() => {});
     };
     async function initializeAuth() {
       try {
@@ -818,8 +821,14 @@ export default function BaseraApp() {
       amount: plan.price,
       recurring: plan.recurring,
       successText: "Demo checkout only. No real payment has been processed.",
-      onDone: () => {
+      onDone: async () => {
         setSubscription({ active: true, plan: plan.name });
+        try {
+          const { account } = await api("/subscription", { method: "POST", body: JSON.stringify({ plan: plan.name, price: plan.price }) });
+          if (account) setSubscription({ active: !!account.subscriptionActive, plan: account.plan || plan.name });
+        } catch (error) {
+          setAuthError(`Demo access is saved in this browser. Persistent account access is unavailable: ${error.message}`);
+        }
         if (listingAfterSubscription) setSelected(listingAfterSubscription);
         setListingAfterSubscription(null);
         setSubscriptionPromptOpen(false);
@@ -1019,11 +1028,19 @@ export default function BaseraApp() {
     setRoommateBusy(false);
   }
   async function sendRoommateRequest(targetUserId) {
-    try { await api("/roommates/requests", { method: "POST", body: JSON.stringify({ targetUserId }) }); await refreshRoommateData(); }
+    try {
+      const result = await api("/roommates/requests", { method: "POST", body: JSON.stringify({ targetUserId }) });
+      await refreshRoommateData();
+      setRoommateMessage(result.emailNotified ? "Request sent. They were emailed and can accept or decline in Roommates." : "Request sent. They will see it in Roommates; email notifications need the Resend settings in manual.md.");
+    }
     catch (error) { setRoommateMessage(error.message || "Couldn't send your request."); }
   }
   async function decideRoommateRequest(id, status) {
-    try { await api(`/roommates/requests/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }); await refreshRoommateData(); }
+    try {
+      const result = await api(`/roommates/requests/${id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+      await refreshRoommateData();
+      setRoommateMessage(status === "accepted" ? result.emailNotified ? "Connected. Both people can now see each other's contact number." : "Connected. Email notification is not configured, but both contact numbers are now visible in Roommates." : "Request declined.");
+    }
     catch (error) { setRoommateMessage(error.message || "Couldn't update this request."); }
   }
   async function submitLivingRequest() {
