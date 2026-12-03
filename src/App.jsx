@@ -26,7 +26,11 @@ const api = async (path, options = {}) => {
   if (!token) { try { token = localStorage.getItem("basera:token"); } catch {} }
   const response = await fetch(`${API_BASE}${path}`, { ...options, headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers } });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "Backend request failed.");
+  if (!response.ok) {
+    const error = new Error(data.error || `Backend request failed (HTTP ${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
   return data;
 };
 
@@ -360,7 +364,8 @@ function AgreementModal({ property, studentName, setStudentName, onClose, onDown
   const [agreed, setAgreed] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState("");
-  useEffect(() => { setAgreed(false); setDownloadError(""); setDownloading(false); }, [property?.id]);
+  const [finished, setFinished] = useState(false);
+  useEffect(() => { setAgreed(false); setDownloadError(""); setDownloading(false); setFinished(false); }, [property?.id]);
   if (!property) return null;
   const today = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
   const text = `BASERA — DIGITAL RENTAL INTEREST AGREEMENT (DEMO, NON-BINDING)
@@ -383,16 +388,20 @@ This is an unsigned, non-binding demo summary generated on ${today}.`;
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url; a.download = `${property.title.replace(/\s+/g, "-")}-reservation-summary.txt`; a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   async function downloadOnce() {
     if (downloaded || downloading) return;
     setDownloading(true); setDownloadError("");
     try {
-      const allowed = await onDownloaded();
+      const result = await onDownloaded();
+      const allowed = typeof result === "object" ? !!result?.allowed : !!result;
       if (!allowed) { setDownloadError("This demo summary has already been downloaded for this listing."); return; }
       download();
-      onClose();
+      if (typeof result === "object" && result?.warning) {
+        setFinished(true);
+        setDownloadError(result.warning);
+      } else onClose();
     } catch (error) { setDownloadError(error.message || "Could not record this download. Try again."); }
     finally { setDownloading(false); }
   }
@@ -408,8 +417,8 @@ This is an unsigned, non-binding demo summary generated on ${today}.`;
           <pre className="text-xs whitespace-pre-wrap p-3 font-mono" style={{ background: "var(--kraft)", color: "var(--ink)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>{text}</pre>
           <p className="text-xs mt-3" style={{ color: "var(--muted)" }}>This is not a rental contract or proof of payment. A real rental agreement needs complete terms and review for the property’s location.</p>
           <label className="flex items-center gap-2 text-sm mt-3"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> I understand this is an unsigned demo summary, not a rental contract</label>
-          {downloadError && <p role="alert" className="text-xs mt-3" style={{ color: "var(--stamp)" }}>{downloadError}</p>}
-          {downloaded ? <p className="text-xs mt-4 font-bold" style={{ color: "var(--sage)" }}>This reservation summary has already been downloaded once.</p> : <button disabled={!agreed || !studentName || downloading} onClick={downloadOnce} className="w-full mt-4 flex items-center justify-center gap-2 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)", borderRadius: 3 }}><Download size={15} /> {downloading ? "Recording download…" : "Download demo summary once"}</button>}
+          {downloadError && <p role={finished ? "status" : "alert"} className="text-xs mt-3" style={{ color: finished ? "var(--muted)" : "var(--stamp)" }}>{downloadError}</p>}
+          {downloaded || finished ? <p className="text-xs mt-4 font-bold" style={{ color: "var(--sage)" }}>This reservation summary has already been downloaded once.</p> : <button disabled={!agreed || !studentName || downloading} onClick={downloadOnce} className="w-full mt-4 flex items-center justify-center gap-2 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)", borderRadius: 3 }}><Download size={15} /> {downloading ? "Preparing download…" : "Download demo summary once"}</button>}
         </div>
       </div>
     </div>
@@ -865,6 +874,13 @@ export default function BaseraApp() {
     } catch (error) {
       if (error.message?.includes("already been downloaded") && currentUser?.id) {
         setSummaryDownloads((records) => ({ ...records, [currentUser.id]: { ...(records[currentUser.id] || {}), [propertyId]: true } }));
+      }
+      // The reservation summary is a non-binding demo file. If the API route is
+      // unavailable, let the browser download it and record the one-time guard
+      // locally. Preserve real authorization errors such as an unreserved room.
+      if ((error.status === 404 || error.status >= 500 || !error.status) && currentUser?.id) {
+        setSummaryDownloads((records) => ({ ...records, [currentUser.id]: { ...(records[currentUser.id] || {}), [propertyId]: true } }));
+        return { allowed: true, warning: "Downloaded on this device. Basera could not reach the server, so this download could not be synced across devices." };
       }
       throw error;
     }
