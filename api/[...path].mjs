@@ -1,10 +1,12 @@
 import { randomUUID, randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { neon } from '@neondatabase/serverless';
+import { ensureBaseraSchema } from './neon-schema.mjs';
+import { getSupabaseAccount } from './supabase-auth.mjs';
+import { sendBaseraEmail, serviceInbox } from './resend-email.mjs';
 
 const OTP_TTL_MS = 5 * 60_000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60_000;
 let sqlClient;
-let schemaReady;
 
 function response(res, status, data) {
   res.statusCode = status;
@@ -30,47 +32,6 @@ function getSql() {
   if (!process.env.DATABASE_URL) throw Object.assign(new Error('Set DATABASE_URL in Vercel project environment variables.'), { status: 503 });
   sqlClient ||= neon(process.env.DATABASE_URL);
   return sqlClient;
-}
-
-async function ensureSchema(sql) {
-  schemaReady ||= (async () => {
-    await sql`CREATE TABLE IF NOT EXISTS basera_accounts (
-      phone text PRIMARY KEY, name text NOT NULL, role text NOT NULL CHECK (role IN ('customer','lister')),
-      persona text NOT NULL CHECK (persona IN ('student','professional')),
-      subscription_active boolean NOT NULL DEFAULT false, plan text, created_at timestamptz NOT NULL DEFAULT now()
-    )`;
-    await sql`CREATE TABLE IF NOT EXISTS basera_properties (
-      id uuid PRIMARY KEY, owner_phone text NOT NULL REFERENCES basera_accounts(phone), data jsonb NOT NULL,
-      created_at timestamptz NOT NULL DEFAULT now()
-    )`;
-    await sql`CREATE TABLE IF NOT EXISTS basera_posts (
-      id uuid PRIMARY KEY, data jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
-    )`;
-    await sql`CREATE TABLE IF NOT EXISTS basera_roommate_profiles (
-      user_id text PRIMARY KEY, name text NOT NULL, email text NOT NULL, city text NOT NULL,
-      persona text NOT NULL CHECK (persona IN ('student','professional')), contact_phone text NOT NULL,
-      profile jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
-    )`;
-    await sql`CREATE TABLE IF NOT EXISTS basera_roommate_requests (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), from_user_id text NOT NULL, to_user_id text NOT NULL,
-      status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','declined')),
-      created_at timestamptz NOT NULL DEFAULT now(), UNIQUE (from_user_id, to_user_id), CHECK (from_user_id <> to_user_id)
-    )`;
-    await sql`CREATE TABLE IF NOT EXISTS basera_living_requests (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id text NOT NULL, data jsonb NOT NULL,
-      service_token_hash text, service_token_expires_at timestamptz,
-      status text NOT NULL DEFAULT 'Received', created_at timestamptz NOT NULL DEFAULT now()
-    )`;
-    await sql`ALTER TABLE basera_living_requests ADD COLUMN IF NOT EXISTS service_token_hash text`;
-    await sql`ALTER TABLE basera_living_requests ADD COLUMN IF NOT EXISTS service_token_expires_at timestamptz`;
-    await sql`CREATE TABLE IF NOT EXISTS basera_otp_rate_limits (
-      phone text PRIMARY KEY, last_sent_at timestamptz NOT NULL, window_started_at timestamptz NOT NULL, sends integer NOT NULL
-    )`;
-    await sql`CREATE TABLE IF NOT EXISTS basera_revoked_sessions (
-      jti uuid PRIMARY KEY, expires_at timestamptz NOT NULL
-    )`;
-  })();
-  return schemaReady;
 }
 
 function secret() {
@@ -108,38 +69,11 @@ async function currentAccount(req, sql) {
       AND NOT EXISTS (SELECT 1 FROM basera_revoked_sessions r WHERE r.jti = ${payload.jti}::uuid)`;
     return rows[0] || null;
   }
-  const supabaseUrl = process.env.SUPABASE_URL;
-  const supabaseKey = process.env.SUPABASE_ANON_KEY;
-  if (!token || !supabaseUrl || !supabaseKey) return null;
-  const response = await fetch(`${supabaseUrl.replace(/\/$/, '')}/auth/v1/user`, { headers: { apikey: supabaseKey, Authorization: `Bearer ${token}` } });
-  if (!response.ok) return null;
-  const user = await response.json();
-  if (!user?.id || !user.email) return null;
-  const metadata = user.user_metadata || {};
-  const role = metadata.basera_role === 'lister' ? 'lister' : 'customer';
-  const persona = metadata.basera_persona === 'professional' ? 'professional' : 'student';
-  const phone = String(user.phone || user.email).slice(0, 255);
-  const name = String(metadata.full_name || user.email.split('@')[0] || 'Basera member').slice(0, 100);
-  const rows = await sql`INSERT INTO basera_accounts (phone, name, role, persona)
-    VALUES (${phone}, ${name}, ${role}, ${persona})
-    ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, role = EXCLUDED.role, persona = EXCLUDED.persona
-    RETURNING phone, name, role, persona, subscription_active, plan`;
-  return { ...rows[0], user_id: user.id, email: user.email };
+  return getSupabaseAccount(token, sql);
 }
 
 function publicAccount(account) {
   return { phone: account.phone, name: account.name, role: account.role, persona: account.persona, subscriptionActive: account.subscription_active, plan: account.plan };
-}
-
-async function sendEmail(to, subject, text, replyTo) {
-  if (!process.env.RESEND_API_KEY || !process.env.BASERA_EMAIL_FROM || !to) return false;
-  try {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST', headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: process.env.BASERA_EMAIL_FROM, to: Array.isArray(to) ? to : [to], subject, text, ...(replyTo ? { reply_to: replyTo } : {}) }),
-    });
-    return response.ok;
-  } catch { return false; }
 }
 
 function twilioConfig() {
@@ -168,7 +102,7 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return response(res, 204, {});
   try {
     const sql = getSql();
-    await ensureSchema(sql);
+    await ensureBaseraSchema(sql);
     const path = new URL(req.url, `https://${req.headers.host || 'localhost'}`).pathname;
 
     if (req.method === 'GET' && path === '/api/health') return response(res, 200, { ok: true });
@@ -319,7 +253,7 @@ export default async function handler(req, res) {
         } else {
           await sql`INSERT INTO basera_roommate_requests (from_user_id, to_user_id) VALUES (${account.user_id}, ${targetId})`;
         }
-        const emailNotified = await sendEmail(target.email, 'You have a roommate request on Basera',
+        const emailNotified = await sendBaseraEmail(target.email, 'You have a roommate request on Basera',
           `${account.name} would like to connect with you as a potential roommate. Sign in to Basera and open Roommates to accept or decline. Contact numbers stay private unless you both accept.`);
         return response(res, 201, { ok: true, status: 'pending', emailNotified });
       }
@@ -333,7 +267,7 @@ export default async function handler(req, res) {
         let emailNotified = false;
         if (status === 'accepted') {
           const [requester] = await sql`SELECT email FROM basera_roommate_profiles WHERE user_id = ${rows[0].from_user_id}`;
-          if (requester) emailNotified = await sendEmail(requester.email, 'Your roommate request was accepted',
+          if (requester) emailNotified = await sendBaseraEmail(requester.email, 'Your roommate request was accepted',
             `${account.name} accepted your roommate request on Basera. Sign in and open Roommates to see each other's contact numbers.`);
         }
         return response(res, 200, { ok: true, status, emailNotified });
@@ -347,16 +281,9 @@ export default async function handler(req, res) {
     }
     if (path === '/api/living/requests' && req.method === 'POST') {
       const input = await readBody(req);
-      const recipients = {
-        maintenance: process.env.BASERA_MAINTENANCE_EMAIL,
-        movers: process.env.BASERA_MOVERS_EMAIL,
-        furniture: process.env.BASERA_FURNITURE_EMAIL,
-        insurance: process.env.BASERA_INSURANCE_EMAIL,
-        community: process.env.BASERA_COMMUNITY_EMAIL,
-        coworking: process.env.BASERA_COWORKING_EMAIL,
-      };
       const category = String(input.category || '');
-      if (!Object.hasOwn(recipients, category)) return response(res, 400, { error: 'Choose a service category.' });
+      if (!['maintenance', 'movers', 'furniture', 'insurance', 'community', 'coworking'].includes(category)) return response(res, 400, { error: 'Choose a service category.' });
+      const to = serviceInbox(category);
       const urgency = ['Low', 'Medium', 'High'].includes(input.urgency) ? input.urgency : 'Medium';
       const description = String(input.description || '').trim().slice(0, 3000);
       const subject = String(input.subject || '').trim().slice(0, 160);
@@ -368,13 +295,12 @@ export default async function handler(req, res) {
         VALUES (${account.user_id || account.phone}, ${JSON.stringify(data)}::jsonb, ${serviceTokenHash}, now() + interval '30 days')
         RETURNING id::text AS id, status, created_at`;
       let emailStatus = 'not-configured';
-      const to = String(recipients[category] || '').split(',').map((email) => email.trim()).filter(Boolean);
       const forwardedHost = req.headers['x-forwarded-host'] || req.headers.host || 'localhost';
       const forwardedProto = req.headers['x-forwarded-proto'] || 'https';
       const siteUrl = (process.env.BASERA_SITE_URL || `${forwardedProto}://${forwardedHost}`).replace(/\/$/, '');
       const serviceUrl = `${siteUrl}/api/living/requests/${saved.id}/service?token=${serviceToken}`;
       if (to.length && process.env.RESEND_API_KEY && process.env.BASERA_EMAIL_FROM) {
-        emailStatus = await sendEmail(to, `[Basera ${category}] ${subject}`,
+        emailStatus = await sendBaseraEmail(to, `[Basera ${category}] ${subject}`,
           `Service request ${saved.id}\n\nCategory: ${category}\nUrgency: ${urgency}\nProperty: ${data.propertyTitle || 'Not specified'}\nFrom: ${data.requesterName} <${data.requesterEmail}>\n\n${description}\n\nReply to this email to contact the requester.\nUpdate request status (link expires in 30 days): ${serviceUrl}`, data.requesterEmail) ? 'sent' : 'failed';
       }
       return response(res, 201, { request: { id: saved.id, ...data, status: saved.status, createdAt: saved.created_at, emailStatus } });

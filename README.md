@@ -38,7 +38,8 @@ Production as needed, then redeploy:
   the public anon/publishable key, never a service-role key.
 - `DATABASE_URL` for Neon Postgres. Use a pooled connection string for
   serverless traffic.
-- `SESSION_SECRET`, a random value of at least 32 characters, for API sessions.
+- `SESSION_SECRET`, a random value of at least 32 characters, only if enabling
+  the legacy Twilio phone-code API. Supabase magic-link sign-in does not need it.
 - `RESEND_API_KEY` and `BASERA_EMAIL_FROM` for outgoing service and roommate
   notifications. The sender domain must be verified with Resend.
 - `BASERA_SITE_URL` for canonical links in service emails.
