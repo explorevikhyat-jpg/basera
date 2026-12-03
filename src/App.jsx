@@ -448,7 +448,7 @@ function ChoiceCard({ selected, onClick, icon: Icon, title, blurb, name }) {
 function AuthPortal({
   darkMode, setDarkMode, authMode, setAuthMode, authRole, setAuthRole, authPersona, setAuthPersona,
   authForm, setAuthForm, authError, authBusy, authStep, authSetupError,
-  onSendEmail, onCheckEmail, onChangeEmail, resendCooldown,
+  onSendEmail, onCheckEmail, onChangeEmail, onDemoLogin, resendCooldown,
 }) {
   const roleIcon = { customer: Users, lister: Building2 };
   const catIcon = { student: BookOpen, professional: Briefcase };
@@ -499,6 +499,8 @@ function AuthPortal({
               {authSetupError && <p role="alert" className="text-sm" style={{ color: "var(--stamp)" }}>{authSetupError}</p>}
               {authError && <p role="alert" className="text-sm" style={{ color: "var(--stamp)" }}>{authError}</p>}
               <button type="button" disabled={authBusy || !!authSetupError} onClick={onSendEmail} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50 flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "#1E2A38" }}>{authBusy ? <Loader2 size={16} className="spin" /> : <LogIn size={16} />} Continue as {roleLabel(authRole)} / {personaLabel(authPersona)}</button>
+              <button type="button" onClick={onDemoLogin} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide flex items-center justify-center gap-2" style={{ background: "transparent", color: "var(--ink)", border: "1px solid color-mix(in srgb, var(--ink) 28%, transparent)" }}><LogIn size={16} /> Log in with demo account</button>
+              <p className="text-[11px] text-center font-mono" style={{ color: "color-mix(in srgb, var(--ink) 58%, transparent)" }}>demo@basera.example · no email verification · demo data stays in this browser</p>
             </div>
           </>
         )}
@@ -704,6 +706,15 @@ export default function BaseraApp() {
     try { localStorage.removeItem("basera:token"); } catch {}
     let active = true;
     let authSubscription;
+    try {
+      const savedDemo = JSON.parse(localStorage.getItem("basera:demo-account") || "null");
+      if (savedDemo?.role && savedDemo?.persona) {
+        setCurrentUser({ id: "basera-demo", email: "demo@basera.example", name: "Basera Demo", role: normalizeRole(savedDemo.role), persona: normalizePersona(savedDemo.persona), demo: true });
+        setSubscription({ active: true, plan: "Demo access" });
+        setAuthChecked(true);
+        return () => { active = false; };
+      }
+    } catch {}
     const acceptUser = (user, client) => {
       if (!user) { setCurrentUser(null); setSubscription(null); return; }
       const metadata = user.user_metadata || {};
@@ -784,6 +795,15 @@ export default function BaseraApp() {
     setAuthBusy(false);
   }
 
+  async function handleDemoLogin() {
+    try { await supabaseClient?.auth.signOut(); } catch {}
+    try { localStorage.setItem("basera:demo-account", JSON.stringify({ role: authRole, persona: authPersona })); } catch {}
+    setAuthError("");
+    setCurrentUser({ id: "basera-demo", email: "demo@basera.example", name: "Basera Demo", role: authRole, persona: authPersona, demo: true });
+    setSubscription({ active: true, plan: "Demo access" });
+    setTab("properties");
+  }
+
   async function handleCheckEmail() {
     setAuthError(""); setAuthBusy(true);
     try {
@@ -815,7 +835,7 @@ export default function BaseraApp() {
   }
 
   async function logout() {
-    try { localStorage.removeItem("basera:pending-email-auth"); localStorage.removeItem("basera:token"); } catch {}
+    try { localStorage.removeItem("basera:pending-email-auth"); localStorage.removeItem("basera:token"); localStorage.removeItem("basera:demo-account"); } catch {}
     try { await supabaseClient?.auth.signOut(); } catch {}
     setCurrentUser(null);
     setSubscription(null);
@@ -854,7 +874,7 @@ export default function BaseraApp() {
 
   const [properties, setProperties] = useState(() => baseraDb.loadProperties(SEED_PROPERTIES).map((p) => { const { photos, img, ...listing } = p; return { ...listing, ...(listing.ac === undefined && SEED_PROPERTIES.find((sp) => sp.id === p.id)?.ac ? { ac: SEED_PROPERTIES.find((sp) => sp.id === p.id).ac } : {}) }; }));
   useEffect(() => { baseraDb.saveProperties(properties); }, [properties]); // listing records persist without image payloads
-  useEffect(() => { if (currentUser?.id) api("/properties").then(({ properties: remote }) => { if (remote?.length) setProperties((local) => { const byId = new Map(local.map((listing) => [String(listing.id), listing])); remote.forEach(({ photos, img, ...listing }) => byId.set(String(listing.id), listing)); return [...byId.values()]; }); }).catch(() => {}); }, [currentUser?.id]);
+  useEffect(() => { if (currentUser?.id && !currentUser.demo) api("/properties").then(({ properties: remote }) => { if (remote?.length) setProperties((local) => { const byId = new Map(local.map((listing) => [String(listing.id), listing])); remote.forEach(({ photos, img, ...listing }) => byId.set(String(listing.id), listing)); return [...byId.values()]; }); }).catch(() => {}); }, [currentUser?.id, currentUser?.demo]);
   const [filters, setFilters] = useState({ area: "All", type: "All", gender: "Any", maxRent: 22000, verifiedOnly: false, wfhOnly: false, ac: "Any", query: "", savedOnly: false });
   const [selected, setSelected] = useState(null);
   const [subscriptionPromptOpen, setSubscriptionPromptOpen] = useState(false);
@@ -873,7 +893,7 @@ export default function BaseraApp() {
   useEffect(() => { baseraDb.saveJson("data:reservations", reservationRecords); }, [reservationRecords]);
   useEffect(() => { baseraDb.saveJson("data:summary-downloads", summaryDownloads); }, [summaryDownloads]);
   useEffect(() => {
-    if (!currentUser?.id) return;
+    if (!currentUser?.id || currentUser.demo) return;
     let cancelled = false;
     (async () => {
       const legacy = reservationRecords[currentUser.id] || {};
@@ -892,12 +912,16 @@ export default function BaseraApp() {
       setSummaryDownloads((records) => ({ ...records, [currentUser.id]: downloads }));
     })().catch((error) => { if (!cancelled) setReservationMessage(error.message || "Could not load reservation records."); });
     return () => { cancelled = true; };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, currentUser?.demo]);
   function markReserved(propertyId) {
     if (!currentUser?.id) return;
     setReservationRecords((records) => ({ ...records, [currentUser.id]: { ...(records[currentUser.id] || {}), [propertyId]: true } }));
   }
   async function downloadReservationSummary(propertyId) {
+    if (currentUser?.demo) {
+      setSummaryDownloads((records) => ({ ...records, [currentUser.id]: { ...(records[currentUser.id] || {}), [propertyId]: true } }));
+      return true;
+    }
     try {
       const { allowed } = await api(`/reservations/${encodeURIComponent(propertyId)}/summary`, { method: "POST", body: JSON.stringify({}) });
       if (allowed && currentUser?.id) setSummaryDownloads((records) => ({ ...records, [currentUser.id]: { ...(records[currentUser.id] || {}), [propertyId]: true } }));
@@ -910,7 +934,7 @@ export default function BaseraApp() {
     }
   }
   useEffect(() => {
-    if (!selected?.id || !currentUser?.id) return;
+    if (!selected?.id || !currentUser?.id || currentUser.demo) return;
     let cancelled = false;
     api(`/properties/${encodeURIComponent(selected.id)}/reviews`).then(({ reviews: savedReviews }) => {
       if (cancelled || !savedReviews?.length) return;
@@ -958,14 +982,14 @@ export default function BaseraApp() {
   const [livingBusy, setLivingBusy] = useState(false);
   const [livingMessage, setLivingMessage] = useState("");
   const [posts, setPosts] = useState(SEED_POSTS);
-  useEffect(() => { if (currentUser?.id) api("/posts").then(({ posts: remote }) => { if (remote?.length) setPosts(remote); }).catch(() => {}); }, [currentUser?.id]);
+  useEffect(() => { if (currentUser?.id && !currentUser.demo) api("/posts").then(({ posts: remote }) => { if (remote?.length) setPosts(remote); }).catch(() => {}); }, [currentUser?.id, currentUser?.demo]);
   const [postDraft, setPostDraft] = useState({ text: "", tag: "General" });
 
   useEffect(() => {
-    if (!currentUser?.id) return;
+    if (!currentUser?.id || currentUser.demo) return;
     api("/roommates/profile").then(({ profile: saved }) => { if (saved) setProfile((p) => ({ ...p, ...saved })); }).catch(() => {});
     api("/living/requests").then(({ requests }) => setLivingRequests(requests || [])).catch(() => {});
-  }, [currentUser?.id]);
+  }, [currentUser?.id, currentUser?.demo]);
 
   useEffect(() => {
     if (currentUser && !navIdsForRole(currentUser.role).includes(tab)) setTab("properties");
@@ -1031,7 +1055,8 @@ export default function BaseraApp() {
     setReviewMessage("");
     let review;
     try {
-      ({ review } = await api(`/properties/${encodeURIComponent(selected.id)}/reviews`, { method: "POST", body: JSON.stringify(reviewDraft) }));
+      if (currentUser.demo) review = { id: `demo-${Date.now()}`, author: currentUser.name, rating: reviewDraft.rating, text: reviewDraft.text.trim() || "No comment left.", date: "Just now" };
+      else ({ review } = await api(`/properties/${encodeURIComponent(selected.id)}/reviews`, { method: "POST", body: JSON.stringify(reviewDraft) }));
     } catch (error) { setReviewMessage(error.message || "Could not save this review."); return; }
     setProperties((prev) => prev.map((p) => (String(p.id) === String(selected.id) ? { ...p, reviews: [review, ...(p.reviews || [])] } : p)));
     setSelected((s) => ({ ...s, reviews: [review, ...(s.reviews || [])] }));
@@ -1062,7 +1087,7 @@ export default function BaseraApp() {
     setReservationMessage("");
     setPayment({ label: "Reserve this room with a ₹500 token", amount: TOKEN_AMOUNT, successText: "Demo reservation recorded. No payment was taken; payment confirmation will be added when a gateway is connected.", onDone: async () => {
       try {
-        await api("/reservations", { method: "POST", body: JSON.stringify({ propertyId: String(property.id) }) });
+        if (!currentUser.demo) await api("/reservations", { method: "POST", body: JSON.stringify({ propertyId: String(property.id) }) });
         markReserved(property.id);
         setAgreementFor(property);
       } catch (error) { setReservationMessage(error.message || "Could not save this reservation."); }
@@ -1180,6 +1205,7 @@ export default function BaseraApp() {
           authForm={authForm} setAuthForm={setAuthForm}
           authError={authError} authBusy={authBusy}
           onSendEmail={handleSendEmail} onCheckEmail={handleCheckEmail} onChangeEmail={handleChangeEmail}
+          onDemoLogin={handleDemoLogin}
           resendCooldown={resendCooldown}
         />
       </>
