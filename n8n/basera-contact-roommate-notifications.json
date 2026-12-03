@@ -1,0 +1,95 @@
+{
+  "name": "Basera - Contact and Roommate Notifications",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "basera-events",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d4f190c4-befa-4f23-8f25-96a71d81b00a",
+      "name": "Basera Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [260, 300],
+      "webhookId": "b6fc6710-5973-44bd-966a-334c4d4d12b9",
+      "notesInFlow": true,
+      "notes": "After import, assign an HTTP Header Auth credential with header name X-Basera-Webhook-Secret. Set the same secret as BASERA_N8N_WEBHOOK_SECRET on the Basera API host."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const input = $input.first()?.json ?? {};\nconst event = input.body ?? input;\nconst inboxes = {\n  maintenance: 'SET_MAINTENANCE_INBOX',\n  movers: 'SET_MOVERS_INBOX',\n  furniture: 'SET_FURNITURE_INBOX',\n  insurance: 'SET_INSURANCE_INBOX',\n  community: 'SET_COMMUNITY_INBOX',\n  coworking: 'SET_COWORKING_INBOX',\n};\nlet to;\nlet subject;\nlet text;\nlet replyTo = event.replyTo || '';\nif (event.event === 'contact.request.created') {\n  to = inboxes[event.category];\n  subject = event.emailSubject;\n  text = event.emailText;\n  replyTo = event.requesterEmail || replyTo;\n  if (!to) throw new Error(`Unsupported contact category: ${event.category}`);\n  if (to.startsWith('SET_')) throw new Error(`Set the ${event.category} inbox address in the inboxes map in this node.`);\n} else if (event.event === 'roommate.request.created' || event.event === 'roommate.request.accepted') {\n  to = event.to;\n  subject = event.subject;\n  text = event.text;\n} else {\n  throw new Error(`Unsupported Basera event: ${event.event || '(missing event)'}`);\n}\nif (typeof to !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(to)) throw new Error('The notification recipient is missing or invalid.');\nif (typeof subject !== 'string' || !subject.trim() || typeof text !== 'string' || !text.trim()) throw new Error('The notification subject or message is missing.');\nreturn [{ json: { event: event.event, to, subject, text, replyTo } }];"
+      },
+      "id": "a75ea160-9a4c-4532-9e94-8a8c1bd350d0",
+      "name": "Validate and Route Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300],
+      "notesInFlow": true,
+      "notes": "Replace all six SET_* inbox placeholders. Contact mail routes by category; roommate messages use the recipient email supplied by the authenticated Basera API."
+    },
+    {
+      "parameters": {
+        "fromEmail": "REPLACE_WITH_AUTHORIZED_SENDER_EMAIL",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "replyTo": "={{ $json.replyTo }}",
+          "appendAttribution": false
+        }
+      },
+      "id": "4fa2cd51-6fae-4a36-a9d4-686a5a83a2a2",
+      "name": "Send Notification Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [760, 300],
+      "notesInFlow": true,
+      "notes": "Assign an SMTP credential after import. The From address must be authorized by that SMTP account."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"ok\":true}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "c4e00157-0426-40e4-850d-6ec2e49b4b28",
+      "name": "Acknowledge Successful Send",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [1020, 300],
+      "notesInFlow": true,
+      "notes": "This response runs only after the email node succeeds. An error before this node returns a non-2xx webhook response to Basera."
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Basera Webhook": {
+      "main": [[{"node": "Validate and Route Event", "type": "main", "index": 0}]]
+    },
+    "Validate and Route Event": {
+      "main": [[{"node": "Send Notification Email", "type": "main", "index": 0}]]
+    },
+    "Send Notification Email": {
+      "main": [[{"node": "Acknowledge Successful Send", "type": "main", "index": 0}]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  },
+  "versionId": "a026708d-3318-4418-a290-5046b2349b2a",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

@@ -35,13 +35,16 @@ Contact and roommate requests are persisted in Neon by the authenticated API. Af
 
 The API checks the Supabase user and commits contact/roommate changes to Neon first. n8n only sends notifications; matching, request status, and contact-number sharing remain controlled by the authenticated API. Supabase magic-link authentication is separate and does not use this workflow.
 
-1. In n8n, create a workflow with a **Webhook** node using `POST`, path `basera-events`, and **Header Auth**. Name the credential header `X-Basera-Webhook-Secret` and give it a long random value. Configure it to respond through a **Respond to Webhook** node.
-2. Add a **Switch** node on `{{$json.body.event}}` with these cases: `contact.request.created`, `roommate.request.created`, and `roommate.request.accepted`.
-3. For contact requests, add another Switch on `{{$json.body.category}}` (`maintenance`, `movers`, `furniture`, `insurance`, `community`, `coworking`). Route each case to its service-team inbox. For roommate events, send to `{{$json.body.to}}`; these emails do not expose contact numbers.
-4. Connect the branches to an email node (SMTP, Gmail, or another supported provider). Use `{{$json.body.emailSubject || $json.body.subject}}` as subject, `{{$json.body.emailText || $json.body.text}}` as text, and `{{$json.body.replyTo}}` as reply-to when present. Contact requests include a request ID and private status URL.
-5. Finish with **Respond to Webhook**, returning JSON `{ "ok": true }` only after the email node succeeds. Add an error branch with a non-2xx response so Basera can show delivery failure.
-6. Activate the workflow and copy its **Production URL**. In the API host's environment, set `BASERA_N8N_WEBHOOK_URL` to that URL and `BASERA_N8N_WEBHOOK_SECRET` to the same random value configured in n8n's Header Auth credential. Redeploy the API.
-7. Keep team inbox addresses inside n8n or backend environment variables; never place inbox credentials or the shared webhook secret in browser code.
+An importable workflow is provided at [`n8n/basera-contact-roommate-notifications.json`](n8n/basera-contact-roommate-notifications.json). In n8n, choose **Import from File**, select that JSON, then:
+
+1. In **Validate and Route Event**, replace the six `SET_*_INBOX` values with the service inboxes for `maintenance`, `movers`, `furniture`, `insurance`, `community`, and `coworking`. Roommate notifications go directly to the intended recipient email from Basera.
+2. In **Send Notification Email**, set the authorized sender email and select/create an SMTP credential. The sender must be permitted by that mail account. The JSON intentionally does not contain credentials or real inboxes.
+3. In **Basera Webhook**, select/create an HTTP Header Auth credential with header name `X-Basera-Webhook-Secret` and a long random secret. Keep that exact secret private.
+4. Save and activate the workflow. Copy its **Production URL**, not its test URL.
+5. In the Vercel API project's environment variables, set `BASERA_N8N_WEBHOOK_URL` to the Production URL and `BASERA_N8N_WEBHOOK_SECRET` to the same value used by the n8n Header Auth credential. Redeploy the API.
+6. Test with two verified Supabase accounts: submit a contact request, send a roommate request, then accept it. Confirm requests persist in Basera/Neon, the intended inbox receives each notification, and acceptance unlocks the two users' contact numbers in the app.
+
+The workflow handles `contact.request.created`, `roommate.request.created`, and `roommate.request.accepted`. It validates event fields and inbox placeholders, sends plain-text email, and responds `{ "ok": true }` after successful sending. Errors before the response node return a non-2xx webhook response. Do not put inbox credentials or the shared webhook secret in browser code.
 
 Expected event fields: contact events use `event`, `requestId`, `category`, `urgency`, `subject`, `description`, `requesterName`, `requesterEmail`, `emailSubject`, `emailText`, and `serviceUrl`. Roommate events use `event`, `to`, `replyTo`, `subject`, `text`, plus the requester/accepter name. Contact events have no `to`; your category Switch must select the right service-team address.
 
