@@ -23,6 +23,7 @@ The living contact form saves every submitted request in Postgres. It sends an e
 
 - `RESEND_API_KEY` — secret API key from the Basera Resend account.
 - `BASERA_EMAIL_FROM` — a sender address on a domain verified with Resend, for example `Basera Support <support@example.com>`.
+- `BASERA_SITE_URL` — canonical deployed app URL used to build service status links.
 - `BASERA_MAINTENANCE_EMAIL` — maintenance inbox.
 - `BASERA_MOVERS_EMAIL` — movers and relocation inbox.
 - `BASERA_FURNITURE_EMAIL` — furniture inbox.
@@ -30,9 +31,9 @@ The living contact form saves every submitted request in Postgres. It sends an e
 - `BASERA_COMMUNITY_EMAIL` — community inbox.
 - `BASERA_COWORKING_EMAIL` — co-working inbox (used for professional accounts).
 
-Each inbox can contain one email address or a comma-separated list. The request email includes a reference, category, urgency, selected property (if any), and the requester’s sign-up email as the reply-to address. Roommate request and acceptance notification emails use the same Resend sender and API key. A requester’s contact number is not included in those notifications; it is shown in the app only after both people accept.
+Each inbox can contain one email address or a comma-separated list. The request email includes a reference, category, urgency, selected property (if any), and the requester’s sign-up email as the reply-to address. It also contains a private, 30-day link the service team can use to set the request status to Accepted, In progress, or Resolved. Limit access to the service inbox to the people handling requests. Roommate request and acceptance notification emails use the same Resend sender and API key. A requester’s contact number is not included in those notifications; it is shown in the app only after both people accept.
 
-If a service inbox or Resend setting is missing, Basera still stores the request and shows that email delivery is not configured. Set the variables and redeploy to enable email delivery. Service replies happen over email; the current app does not synchronize email replies back into the request status.
+If a service inbox or Resend setting is missing, Basera still stores the request and shows that email delivery is not configured. Set the variables and redeploy to enable email delivery. The requester can refresh the status list in Basera after the service team updates it from the email link; email replies themselves are not parsed automatically.
 
 ## Publish updates
 

@@ -297,7 +297,7 @@ function StatusStamp({ status }) {
 }
 
 function MaintStatusBadge({ status }) {
-  const map = { Submitted: "var(--marigold)", "In progress": "#3B6FA6", Resolved: "var(--sage)" };
+  const map = { Received: "var(--marigold)", Accepted: "var(--sage)", Submitted: "var(--marigold)", "In progress": "#3B6FA6", Resolved: "var(--sage)" };
   return <Stamp color={map[status] || "var(--marigold)"} rotate={-3}>{status}</Stamp>;
 }
 
@@ -1050,11 +1050,17 @@ export default function BaseraApp() {
       const { request } = await api("/living/requests", { method: "POST", body: JSON.stringify(livingDraft) });
       setLivingRequests((prev) => [request, ...prev]);
       setLivingMessage(request.emailStatus === "sent"
-        ? `Request ${request.id.slice(0, 8)} was emailed to the ${livingDraft.category} team. Reply to their email to continue.`
-        : `Request ${request.id.slice(0, 8)} was saved, but email delivery is not configured. Ask the site admin to add the service inbox and Resend settings.`);
+        ? `Request ${request.id.slice(0, 8)} was emailed to the ${livingDraft.category} team. They can update its status from their email; reply there to continue.`
+        : request.emailStatus === "failed"
+          ? `Request ${request.id.slice(0, 8)} was saved, but the notification email could not be sent. Ask the site admin to check the service inbox and Resend settings.`
+          : `Request ${request.id.slice(0, 8)} was saved, but email delivery is not configured. Ask the site admin to add the service inbox and Resend settings.`);
       setLivingDraft((draft) => ({ ...draft, subject: "", description: "" }));
     } catch (error) { setLivingMessage(error.message || "Couldn't submit your request."); }
     setLivingBusy(false);
+  }
+  async function refreshLivingRequests() {
+    try { const { requests } = await api("/living/requests"); setLivingRequests(requests || []); }
+    catch (error) { setLivingMessage(error.message || "Couldn't refresh request statuses."); }
   }
   async function submitPost() { if (!postDraft.text.trim()) return; try { const { post } = await api("/posts", { method: "POST", body: JSON.stringify(postDraft) }); setPosts((prev) => [post, ...prev]); setPostDraft({ text: "", tag: "General" }); } catch (e) { setAuthError(e.message); } }
   async function likePost(id) { try { const { post } = await api(`/posts/${id}/like`, { method: "POST" }); setPosts((prev) => prev.map((p) => p.id === id ? post : p)); } catch (e) { setAuthError(e.message); } }
@@ -1409,13 +1415,13 @@ export default function BaseraApp() {
             <p className="text-[11px]" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Your request is saved to your Basera account. When the service inbox is configured, it is emailed there with your email set as reply-to. Replies are handled directly by email.</p>
           </div>
           <div className="mt-8 space-y-3">
-            <h3 style={{ ...HEAD, fontSize: 22 }}>My requests</h3>
+            <div className="flex items-center justify-between gap-3"><h3 style={{ ...HEAD, fontSize: 22 }}>My requests</h3><button type="button" onClick={refreshLivingRequests} className="text-xs font-mono font-bold uppercase underline">Refresh status</button></div>
             {livingRequests.length === 0 ? <p className="text-sm" style={{ color: "color-mix(in srgb, var(--ink) 58%, transparent)" }}>Requests you send will appear here.</p> : livingRequests.map((request) => (
               <Notice key={request.id} className="p-4">
                 <div className="flex items-center justify-between gap-2 flex-wrap"><p className="font-bold text-sm">{request.subject}</p><MaintStatusBadge status={request.status || "Received"} /></div>
                 <p className="text-xs mt-1 font-mono uppercase">{request.category} · {request.urgency} urgency · Ref {request.id.slice(0, 8)}</p>
                 <p className="text-sm mt-2" style={{ color: "color-mix(in srgb, var(--ink) 70%, transparent)" }}>{request.description}</p>
-                <p className="text-[11px] mt-2" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Status is updated by the service team. Reply to their email to continue.</p>
+                <p className="text-[11px] mt-2" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>The service team updates this status from their email. Reply to their email to continue.</p>
               </Notice>
             ))}
           </div>

@@ -1,4 +1,4 @@
-import { randomUUID, createHmac, timingSafeEqual } from 'node:crypto';
+import { randomUUID, randomBytes, createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { neon } from '@neondatabase/serverless';
 
 const OTP_TTL_MS = 5 * 60_000;
@@ -58,8 +58,11 @@ async function ensureSchema(sql) {
     )`;
     await sql`CREATE TABLE IF NOT EXISTS basera_living_requests (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id text NOT NULL, data jsonb NOT NULL,
+      service_token_hash text, service_token_expires_at timestamptz,
       status text NOT NULL DEFAULT 'Received', created_at timestamptz NOT NULL DEFAULT now()
     )`;
+    await sql`ALTER TABLE basera_living_requests ADD COLUMN IF NOT EXISTS service_token_hash text`;
+    await sql`ALTER TABLE basera_living_requests ADD COLUMN IF NOT EXISTS service_token_expires_at timestamptz`;
     await sql`CREATE TABLE IF NOT EXISTS basera_otp_rate_limits (
       phone text PRIMARY KEY, last_sent_at timestamptz NOT NULL, window_started_at timestamptz NOT NULL, sends integer NOT NULL
     )`;
@@ -169,6 +172,32 @@ export default async function handler(req, res) {
     const path = new URL(req.url, `https://${req.headers.host || 'localhost'}`).pathname;
 
     if (req.method === 'GET' && path === '/api/health') return response(res, 200, { ok: true });
+
+    const serviceStatus = path.match(/^\/api\/living\/requests\/([0-9a-f-]+)\/service$/i);
+    if (serviceStatus && (req.method === 'GET' || req.method === 'PATCH')) {
+      const requestUrl = new URL(req.url, `https://${req.headers.host || 'localhost'}`);
+      const input = req.method === 'PATCH' ? await readBody(req) : {};
+      const token = String(input.token || requestUrl.searchParams.get('token') || '');
+      if (!token) return response(res, 401, { error: 'This service link is invalid or expired.' });
+      const tokenHash = createHash('sha256').update(token).digest('hex');
+      if (req.method === 'GET') {
+        const rows = await sql`SELECT id::text AS id, data, status FROM basera_living_requests
+          WHERE id = ${serviceStatus[1]}::uuid AND service_token_hash = ${tokenHash} AND service_token_expires_at > now()`;
+        if (!rows.length) return response(res, 401, { error: 'This service link is invalid or expired.' });
+        const row = rows[0];
+        const escapeHtml = (value) => String(value || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.end(`<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Basera service request</title><body style="font:16px system-ui;max-width:620px;margin:40px auto;padding:0 20px;color:#1e2a38"><h1>Basera service request</h1><p><b>${escapeHtml(row.data.subject)}</b> · ${escapeHtml(row.data.category)} · ${escapeHtml(row.data.urgency)} urgency</p><p>${escapeHtml(row.data.description)}</p><p>Current status: <b id="current">${escapeHtml(row.status)}</b></p><form id="status-form"><label>Update status <select name="status"><option>Accepted</option><option>In progress</option><option>Resolved</option></select></label> <button>Save status</button></form><p id="message" role="status"></p><script>const f=document.getElementById('status-form');f.addEventListener('submit',async e=>{e.preventDefault();const m=document.getElementById('message');m.textContent='Saving…';try{const r=await fetch(location.pathname+location.search,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:${JSON.stringify(token)},status:f.status.value})});const d=await r.json();if(!r.ok)throw Error(d.error||'Could not update');document.getElementById('current').textContent=d.status;m.textContent='Status updated.'}catch(err){m.textContent=err.message}})</script></body></html>`);
+      }
+      if (!['Accepted', 'In progress', 'Resolved'].includes(input.status)) return response(res, 400, { error: 'Choose an allowed service status.' });
+      const rows = await sql`UPDATE basera_living_requests SET status = ${input.status}
+        WHERE id = ${serviceStatus[1]}::uuid AND service_token_hash = ${tokenHash} AND service_token_expires_at > now()
+        RETURNING id::text AS id, status`;
+      if (!rows.length) return response(res, 401, { error: 'This service link is invalid or expired.' });
+      return response(res, 200, { id: rows[0].id, status: rows[0].status });
+    }
 
     if (req.method === 'POST' && path === '/api/auth/otp') {
       const { phone, mode, role, persona } = await readBody(req);
@@ -333,12 +362,20 @@ export default async function handler(req, res) {
       const subject = String(input.subject || '').trim().slice(0, 160);
       if (!subject || !description) return response(res, 400, { error: 'Add a subject and describe what you need.' });
       const data = { category, subject, description, urgency, propertyTitle: String(input.propertyTitle || '').slice(0, 200), requesterName: account.name, requesterEmail: account.email || '' };
-      const [saved] = await sql`INSERT INTO basera_living_requests (user_id, data) VALUES (${account.user_id || account.phone}, ${JSON.stringify(data)}::jsonb) RETURNING id::text AS id, status, created_at`;
+      const serviceToken = randomBytes(32).toString('base64url');
+      const serviceTokenHash = createHash('sha256').update(serviceToken).digest('hex');
+      const [saved] = await sql`INSERT INTO basera_living_requests (user_id, data, service_token_hash, service_token_expires_at)
+        VALUES (${account.user_id || account.phone}, ${JSON.stringify(data)}::jsonb, ${serviceTokenHash}, now() + interval '30 days')
+        RETURNING id::text AS id, status, created_at`;
       let emailStatus = 'not-configured';
       const to = String(recipients[category] || '').split(',').map((email) => email.trim()).filter(Boolean);
+      const forwardedHost = req.headers['x-forwarded-host'] || req.headers.host || 'localhost';
+      const forwardedProto = req.headers['x-forwarded-proto'] || 'https';
+      const siteUrl = (process.env.BASERA_SITE_URL || `${forwardedProto}://${forwardedHost}`).replace(/\/$/, '');
+      const serviceUrl = `${siteUrl}/api/living/requests/${saved.id}/service?token=${serviceToken}`;
       if (to.length && process.env.RESEND_API_KEY && process.env.BASERA_EMAIL_FROM) {
         emailStatus = await sendEmail(to, `[Basera ${category}] ${subject}`,
-          `Service request ${saved.id}\n\nCategory: ${category}\nUrgency: ${urgency}\nProperty: ${data.propertyTitle || 'Not specified'}\nFrom: ${data.requesterName} <${data.requesterEmail}>\n\n${description}\n\nReply to this email to contact the requester.`, data.requesterEmail) ? 'sent' : 'failed';
+          `Service request ${saved.id}\n\nCategory: ${category}\nUrgency: ${urgency}\nProperty: ${data.propertyTitle || 'Not specified'}\nFrom: ${data.requesterName} <${data.requesterEmail}>\n\n${description}\n\nReply to this email to contact the requester.\nUpdate request status (link expires in 30 days): ${serviceUrl}`, data.requesterEmail) ? 'sent' : 'failed';
       }
       return response(res, 201, { request: { id: saved.id, ...data, status: saved.status, createdAt: saved.created_at, emailStatus } });
     }
