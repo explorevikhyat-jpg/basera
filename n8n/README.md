@@ -5,7 +5,7 @@ Import [`basera-contact-roommate-notifications.json`](basera-contact-roommate-no
 ## Required configuration
 
 1. Edit **Validate and Route Event** and the six categories are already routed to `95cs2425@rkgit.edu.in` for the demo; replace those values with separate team inboxes if needed.
-2. Edit **Send Notification Email** and the sender is prefilled as `95cs2425@rkgit.edu.in`; confirm the SMTP provider authorizes it. Assign an SMTP credential whose provider allows that sender.
+2. Edit **Send Notification Email** and the sender is prefilled as `explorevikhyat@gmail.com`; confirm the SMTP provider authorizes it. Assign an SMTP credential whose provider allows that sender.
 3. Edit **Basera Webhook** and assign an HTTP Header Auth credential. The header name must be `X-Basera-Webhook-Secret`; choose a long random secret.
 4. Save and activate the workflow. Copy its Production URL.
 5. In Vercel's API project environment, set `BASERA_N8N_WEBHOOK_URL` to the Production URL and `BASERA_N8N_WEBHOOK_SECRET` to the same secret. Redeploy the API.

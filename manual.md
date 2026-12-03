@@ -38,7 +38,7 @@ The API checks the Supabase user and commits contact/roommate changes to Neon fi
 An importable workflow is provided at [`n8n/basera-contact-roommate-notifications.json`](n8n/basera-contact-roommate-notifications.json). In n8n, choose **Import from File**, select that JSON, then:
 
 1. In **Validate and Route Event**, the six service categories are pre-routed to `95cs2425@rkgit.edu.in` for this demo. You can replace them with separate service inboxes later. Roommate notifications go directly to the intended recipient email from Basera.
-2. In **Send Notification Email**, the sender is prefilled as `95cs2425@rkgit.edu.in`; select/create an SMTP credential and confirm this address is permitted by that mail account. The JSON intentionally does not contain credentials.
+2. In **Send Notification Email**, the sender is prefilled as `explorevikhyat@gmail.com`; select/create an SMTP credential and confirm this address is permitted by that mail account. The JSON intentionally does not contain credentials.
 3. In **Basera Webhook**, select/create an HTTP Header Auth credential with header name `X-Basera-Webhook-Secret` and a long random secret. Keep that exact secret private.
 4. Save and activate the workflow. Copy its **Production URL**, not its test URL.
 5. In the Vercel API project's environment variables, set `BASERA_N8N_WEBHOOK_URL` to the Production URL and `BASERA_N8N_WEBHOOK_SECRET` to the same value used by the n8n Header Auth credential. Redeploy the API.

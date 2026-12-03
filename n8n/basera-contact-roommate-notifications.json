@@ -39,7 +39,7 @@
     },
     {
       "parameters": {
-        "fromEmail": "95cs2425@rkgit.edu.in",
+        "fromEmail": "explorevikhyat@gmail.com",
         "toEmail": "={{ $json.to }}",
         "subject": "={{ $json.subject }}",
         "emailFormat": "text",
