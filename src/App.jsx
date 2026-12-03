@@ -251,10 +251,11 @@ function PinDot({ color = "var(--stamp)" }) {
 }
 
 function Stamp({ children, color = "var(--stamp)", rotate = -7, style }) {
+  const stampColor = color === "var(--marigold)" ? "var(--marigold-text)" : color;
   return (
     <span className="font-mono stamp-surface" style={{
       display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10, fontWeight: 700,
-      letterSpacing: "0.08em", textTransform: "uppercase", color, border: `1.5px dashed ${color}`,
+      letterSpacing: "0.08em", textTransform: "uppercase", color: stampColor, border: `1.5px dashed ${stampColor}`,
       borderRadius: 5, padding: "2px 7px", transform: `rotate(${rotate}deg)`, background: "rgba(255,255,255,0.5)",
       ...style,
     }}>{children}</span>
@@ -293,7 +294,7 @@ function Gauge({ score }) {
 function StatusStamp({ status }) {
   if (status === "verified") return <Stamp color="var(--sage)" rotate={-6}><ShieldCheck size={11} /> Verified</Stamp>;
   if (status === "pending") return <Stamp color="var(--marigold)" rotate={-4}><Clock size={11} /> Pending review</Stamp>;
-  return <span className="flex items-center gap-1 text-[11px] font-medium" style={{ color: "color-mix(in srgb, var(--ink) 40%, transparent)" }}><ShieldQuestion size={12} /> Not verified</span>;
+  return <span className="flex items-center gap-1 text-[11px] font-medium" style={{ color: "var(--muted)" }}><ShieldQuestion size={12} /> Not verified</span>;
 }
 
 function MaintStatusBadge({ status }) {
@@ -327,14 +328,14 @@ function PaymentModal({ info, onClose, onSuccess }) {
             <>
               <p className="text-sm font-medium mt-1" style={{ color: "var(--ink)" }}>{info.label}</p>
               <p className="font-mono text-3xl font-bold mt-1" style={{ color: "var(--ink)" }}>₹{info.amount.toLocaleString("en-IN")}{info.recurring && <span className="text-sm font-normal">/mo</span>}</p>
-              <p className="text-xs mt-3 p-3" style={{ background: "var(--kraft)", color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>{info.amount === 0 ? "No payment is due for this demo." : "Payment gateway will be connected later. This demo does not take or process payment details."}</p>
+              <p className="text-xs mt-3 p-3" style={{ background: "var(--kraft)", color: "var(--muted)" }}>{info.amount === 0 ? "No payment is due for this demo." : "Payment gateway will be connected later. This demo does not take or process payment details."}</p>
               <button onClick={() => setStep("success")} className="w-full mt-4 py-2.5 text-sm font-bold uppercase tracking-wide" style={{ background: "var(--marigold)", color: "var(--ink)", borderRadius: 3 }}>{info.amount === 0 ? "Continue demo" : "Continue without payment"}</button>
             </>
           ) : (
             <div className="text-center py-3">
               <Stamp color="var(--marigold)" rotate={-8} style={{ fontSize: 13, padding: "6px 14px", borderWidth: 2 }}><CheckCircle2 size={16} /> Demo</Stamp>
               <p className="mt-4" style={{ color: "var(--ink)", fontFamily: "'Big Shoulders Display', sans-serif", fontSize: 26, fontWeight: 700, textTransform: "uppercase" }}>Demo checkout complete</p>
-              <p className="text-sm mt-1" style={{ color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>No real payment has been processed. {info.successText}</p>
+              <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>No real payment has been processed. {info.successText}</p>
               <button onClick={() => { onSuccess(); onClose(); }} className="w-full mt-5 py-2.5 text-sm font-bold uppercase tracking-wide" style={{ background: "var(--panel)", color: "var(--panel-text)", borderRadius: 3 }}>Done</button>
             </div>
           )}
@@ -394,7 +395,7 @@ This is an unsigned, non-binding demo summary generated on ${today}.`;
         <div className="p-5 overflow-y-auto">
           <input placeholder="Your full name" value={studentName} onChange={(e) => setStudentName(e.target.value)} className="w-full text-sm px-3 py-2 mb-3" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
           <pre className="text-xs whitespace-pre-wrap p-3 font-mono" style={{ background: "var(--kraft)", color: "var(--ink)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>{text}</pre>
-          <p className="text-xs mt-3" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>This is not a rental contract or proof of payment. A real rental agreement needs complete terms and review for the property’s location.</p>
+          <p className="text-xs mt-3" style={{ color: "var(--muted)" }}>This is not a rental contract or proof of payment. A real rental agreement needs complete terms and review for the property’s location.</p>
           <label className="flex items-center gap-2 text-sm mt-3"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /> I understand this is an unsigned demo summary, not a rental contract</label>
           {downloadError && <p role="alert" className="text-xs mt-3" style={{ color: "var(--stamp)" }}>{downloadError}</p>}
           {downloaded ? <p className="text-xs mt-4 font-bold" style={{ color: "var(--sage)" }}>This reservation summary has already been downloaded once.</p> : <button disabled={!agreed || !studentName || downloading} onClick={downloadOnce} className="w-full mt-4 flex items-center justify-center gap-2 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)", borderRadius: 3 }}><Download size={15} /> {downloading ? "Recording download…" : "Download demo summary once"}</button>}
@@ -411,7 +412,7 @@ function SectionTitle({ children, sub }) {
     <div className="mb-5">
       <h2 style={{ ...HEAD, fontSize: 30, color: "var(--ink)", lineHeight: 1 }}>{children}</h2>
       <div style={{ width: 46, height: 3, background: "var(--marigold)", marginTop: 8, marginBottom: sub ? 8 : 0 }} />
-      {sub && <p className="text-sm" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>{sub}</p>}
+      {sub && <p className="text-sm" style={{ color: "var(--muted)" }}>{sub}</p>}
     </div>
   );
 }
@@ -421,8 +422,8 @@ function ListingLocationField({ value, onChange, label = "Area or nearby landmar
   useEffect(() => { setDraft(value?.label || ""); }, [value?.label]);
   return (
     <div className="space-y-2">
-      <label className="text-xs font-mono uppercase tracking-wide" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>{label}</label>
-      <p className="text-[11px]" style={{ color: "color-mix(in srgb, var(--ink) 45%, transparent)" }}>Use a neighborhood or public landmark; exact addresses are not needed for the listing.</p>
+      <label className="text-xs font-mono uppercase tracking-wide" style={{ color: "var(--muted)" }}>{label}</label>
+      <p className="text-[11px]" style={{ color: "var(--muted)" }}>Use a neighborhood or public landmark; exact addresses are not needed for the listing.</p>
       <div className="flex gap-2 flex-wrap">
         <input placeholder="Kamla Nagar, near Delhi University" value={draft} onChange={(e) => { setDraft(e.target.value); onChange({ label: e.target.value.trim() }); }} className="flex-1 min-w-[200px] text-sm px-3 py-2 font-mono" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
       </div>
@@ -440,7 +441,7 @@ function ChoiceCard({ selected, onClick, icon: Icon, title, blurb, name }) {
         <span style={{ ...HEAD, fontSize: 19, color: "var(--ink)" }}>{title}</span>
         {selected && <CheckCircle2 size={14} className="ml-auto" style={{ color: "var(--marigold)" }} />}
       </span>
-      {blurb && <span className="text-[11px] leading-snug" style={{ color: "color-mix(in srgb, var(--ink) 62%, transparent)" }}>{blurb}</span>}
+      {blurb && <span className="text-[11px] leading-snug" style={{ color: "var(--muted)" }}>{blurb}</span>}
     </button>
   );
 }
@@ -473,22 +474,22 @@ function AuthPortal({
               ))}
             </div>
 
-            <p className="text-[11px] font-mono uppercase tracking-wide mt-5 mb-2" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>1 &middot; {isLogin ? "Log in as" : "I am a"}</p>
+            <p className="text-[11px] font-mono uppercase tracking-wide mt-5 mb-2" style={{ color: "var(--muted)" }}>1 &middot; {isLogin ? "Log in as" : "I am a"}</p>
             <div className="flex gap-3" role="radiogroup" aria-label="Account type">
               {ROLES.map((r) => (
                 <ChoiceCard key={r.id} name="role" selected={authRole === r.id} onClick={() => setAuthRole(r.id)} icon={roleIcon[r.id]} title={r.label} blurb={r.blurb} />
               ))}
             </div>
 
-            <p className="text-[11px] font-mono uppercase tracking-wide mt-5 mb-2" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>2 &middot; {authRole === "lister" ? "I list for" : "Category"}</p>
+            <p className="text-[11px] font-mono uppercase tracking-wide mt-5 mb-2" style={{ color: "var(--muted)" }}>2 &middot; {authRole === "lister" ? "I list for" : "Category"}</p>
             <div className="flex gap-3" role="radiogroup" aria-label="Category">
               {CATEGORIES.map((c) => (
                 <ChoiceCard key={c.id} name="persona" selected={authPersona === c.id} onClick={() => setAuthPersona(c.id)} icon={catIcon[c.id]} title={c.label} blurb={catBlurb[c.id]} />
               ))}
             </div>
 
-            <p className="text-[11px] font-mono uppercase tracking-wide mt-5 mb-1" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>3 &middot; Your email</p>
-            <p className="text-xs mb-2" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>
+            <p className="text-[11px] font-mono uppercase tracking-wide mt-5 mb-1" style={{ color: "var(--muted)" }}>3 &middot; Your email</p>
+            <p className="text-xs mb-2" style={{ color: "var(--muted)" }}>
               {isLogin ? "We’ll email you a secure sign-in link." : "We’ll email you a link to verify your address and create your account."}
             </p>
             <div className="space-y-3">
@@ -508,13 +509,13 @@ function AuthPortal({
         {authStep === "email-sent" && (
           <>
             <p className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase mt-3 px-2 py-1" style={{ background: "color-mix(in srgb, var(--marigold) 16%, transparent)", color: "var(--ink)", borderRadius: 4 }}>{isLogin ? "Logging in as" : "Signing up as"} {describeAccount({ role: authRole, persona: authPersona })}</p>
-            <p className="text-sm mt-3" style={{ color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>We sent a secure sign-in link to <span className="font-mono font-bold">{authForm.email}</span>. Open it in this browser to continue. If it doesn’t arrive, check spam and confirm you used the right email.</p>
+            <p className="text-sm mt-3" style={{ color: "var(--muted)" }}>We sent a secure sign-in link to <span className="font-mono font-bold">{authForm.email}</span>. Open it in this browser to continue. If it doesn’t arrive, check spam and confirm you used the right email.</p>
             <div className="space-y-3 mt-5">
               {authError && <p role="alert" className="text-sm" style={{ color: "var(--stamp)" }}>{authError}</p>}
               <button type="button" disabled={authBusy} onClick={onCheckEmail} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-50 flex items-center justify-center gap-2" style={{ background: "var(--marigold)", color: "#1E2A38" }}>{authBusy ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />} I opened the link</button>
               <div className="flex items-center justify-between text-xs font-mono">
-                <button type="button" onClick={onChangeEmail} className="underline" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Change email / type</button>
-                <button type="button" disabled={resendCooldown > 0 || authBusy} onClick={onSendEmail} className="underline disabled:no-underline disabled:opacity-50" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>{resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend link"}</button>
+                <button type="button" onClick={onChangeEmail} className="underline" style={{ color: "var(--muted)" }}>Change email / type</button>
+                <button type="button" disabled={resendCooldown > 0 || authBusy} onClick={onSendEmail} className="underline disabled:no-underline disabled:opacity-50" style={{ color: "var(--muted)" }}>{resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend link"}</button>
               </div>
             </div>
           </>
@@ -561,12 +562,12 @@ function SiteSubscriptionModal({ open, onClose, plans, subBusy, onActivate }) {
               <Notice key={plan.id} i={i} className="p-4 flex flex-col">
                 <p style={{ ...HEAD, fontSize: 17 }}>{plan.name}</p>
                 <p className="font-mono text-xl font-bold mt-1.5" style={{ color: "var(--ink)" }}>₹{plan.price.toLocaleString("en-IN")}{plan.recurring ? <span className="text-xs font-normal">/mo</span> : <span className="text-xs font-normal">/yr</span>}</p>
-                <p className="text-xs mt-1.5 flex-1" style={{ color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>{plan.blurb}</p>
+                <p className="text-xs mt-1.5 flex-1" style={{ color: "var(--muted)" }}>{plan.blurb}</p>
                 <button type="button" disabled={subBusy} onClick={() => onActivate(plan)} className="w-full mt-3 py-2 text-xs font-bold uppercase disabled:opacity-50" style={{ background: "var(--marigold)", color: "var(--ink)" }}>{subBusy ? "Opening checkout…" : "Continue to checkout"}</button>
               </Notice>
             ))}
           </div>
-          <button type="button" onClick={onClose} className="w-full mt-4 text-xs font-mono underline" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Back to listings</button>
+          <button type="button" onClick={onClose} className="w-full mt-4 text-xs font-mono underline" style={{ color: "var(--muted)" }}>Back to listings</button>
         </div>
       </div>
     </div>
@@ -579,14 +580,14 @@ function BaseraThemeStyles() {
   return (
     <style>{`
         :root {
-          --ink: #1E2A38; --kraft: #EDE3CF; --paper: #FFFDF7; --marigold: #E9A23B; --stamp: #B23A2E; --sage: #4E7052; --panel: #1E2A38; --panel-text: #EDE3CF;
+          --ink: #1E2A38; --muted: #465261; --kraft: #EDE3CF; --paper: #FFFDF7; --marigold: #E9A23B; --marigold-text: #805000; --stamp: #B23A2E; --sage: #4E7052; --panel: #1E2A38; --panel-text: #EDE3CF; --focus-ring: #805000;
           --hover-glow: rgba(233, 162, 59, 0.22);
           --hover-glow-lg: 0 0 20px rgba(233, 162, 59, 0.25), 0 8px 24px -6px rgba(30, 42, 56, 0.15);
           --hover-card-border: rgba(233, 162, 59, 0.45);
           --btn-hover-brightness: 1.05;
         }
         .basera-app[data-theme='dark'] {
-          --ink: #EDE3CF; --kraft: #141A22; --paper: #222933; --marigold: #F0B255; --stamp: #E2695C; --sage: #86BF8A; --panel: #0D1218; --panel-text: #EDE3CF;
+          --ink: #EDE3CF; --muted: #C3CAD3; --kraft: #141A22; --paper: #222933; --marigold: #F0B255; --marigold-text: #F0B255; --stamp: #E2695C; --sage: #86BF8A; --panel: #0D1218; --panel-text: #EDE3CF; --focus-ring: #F0B255;
           --hover-glow: rgba(240, 178, 85, 0.35);
           --hover-glow-lg: 0 0 24px rgba(240, 178, 85, 0.3), 0 10px 28px -6px rgba(0, 0, 0, 0.6);
           --hover-card-border: rgba(240, 178, 85, 0.6);
@@ -612,7 +613,7 @@ function BaseraThemeStyles() {
         select option, select optgroup { color: #1E2A38; }
         @keyframes spin { to { transform: rotate(360deg); } }
         .spin { animation: spin 1s linear infinite; }
-        *:focus-visible { outline: 2px solid var(--marigold); outline-offset: 3px; }
+        *:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
 
         /* ---- Primary category nav: glow + elevation ---- */
         .category-pill { position: relative; padding: 6px 14px; border-radius: 6px; transition: color 220ms ease, background-color 220ms ease, box-shadow 250ms ease, transform 200ms ease; }
@@ -626,7 +627,7 @@ function BaseraThemeStyles() {
         .card-img-zoom { transition: transform 450ms cubic-bezier(0.2, 0.8, 0.2, 1); }
         .notice-card:hover .card-img-zoom { transform: scale(1.05); }
         .card-title { transition: color 200ms ease; }
-        .notice-card:hover .card-title { color: var(--marigold) !important; }
+        .notice-card:hover .card-title { color: var(--marigold-text) !important; }
 
         /* ---- Buttons ---- */
         .basera-app button { transition: transform 180ms ease, box-shadow 220ms ease, filter 180ms ease, background-color 180ms ease, color 180ms ease, border-color 180ms ease; }
@@ -1283,11 +1284,11 @@ export default function BaseraApp() {
         <div className="max-w-5xl mx-auto px-6 sm:px-10 py-8">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3 mb-8 p-5" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 14%, transparent)", borderRadius: 8, boxShadow: "0 4px 12px -4px rgba(0,0,0,0.08)" }}>
             <div className="w-full">
-            <p className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wide mb-2" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}><SlidersHorizontal size={13} /> Filters</p>
+            <p className="flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wide mb-2" style={{ color: "var(--muted)" }}><SlidersHorizontal size={13} /> Filters</p>
             <div className="search-box flex items-center gap-2 px-3 py-2 mb-3" style={{ background: "color-mix(in srgb, var(--ink) 5%, transparent)", border: "1px solid color-mix(in srgb, var(--ink) 14%, transparent)", borderRadius: 6 }}>
               <Search size={16} style={{ color: "var(--marigold)" }} />
               <input type="search" aria-label="Search by locality, landmark or listing name" placeholder="Search locality, landmark or listing name..." value={filters.query} onChange={(e) => setFilters((f) => ({ ...f, query: e.target.value }))} className="flex-1 bg-transparent text-sm outline-none font-mono" style={{ color: "var(--ink)", border: "none" }} />
-              {filters.query && <button type="button" aria-label="Clear search" onClick={() => setFilters((f) => ({ ...f, query: "" }))} className="icon-hover-btn p-0.5" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}><X size={14} /></button>}
+              {filters.query && <button type="button" aria-label="Clear search" onClick={() => setFilters((f) => ({ ...f, query: "" }))} className="icon-hover-btn p-0.5" style={{ color: "var(--muted)" }}><X size={14} /></button>}
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <select value={filters.area} onChange={(e) => setFilters((f) => ({ ...f, area: e.target.value }))} className={field} style={{ ...fieldStyle, width: "100%" }}>
@@ -1305,7 +1306,7 @@ export default function BaseraApp() {
             {!isOwner && (
               <div className="flex flex-wrap items-center gap-2  w-full sm:w-auto">
                 <button type="button" onClick={requestNearby} className="flex items-center gap-1.5 text-xs font-mono font-bold uppercase px-3 py-1.5" style={{ background: nearbyActive ? "var(--marigold)" : "transparent", color: nearbyActive ? "var(--ink)" : "var(--ink)", border: "1px dashed color-mix(in srgb, var(--ink) 35%, transparent)" }}><Navigation size={13} /> {nearbyActive ? "Sorted by distance" : "Nearby PG & rooms"}</button>
-                {nearbyActive && <button type="button" onClick={() => { setNearbyActive(false); setUserGeo(null); }} className="text-[11px] font-mono underline" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>Clear</button>}
+                {nearbyActive && <button type="button" onClick={() => { setNearbyActive(false); setUserGeo(null); }} className="text-[11px] font-mono underline" style={{ color: "var(--muted)" }}>Clear</button>}
                 {geoError && <span className="text-xs" style={{ color: "var(--stamp)" }}>{geoError}</span>}
               </div>
             )}
@@ -1314,7 +1315,7 @@ export default function BaseraApp() {
           {isOwner ? (
             <Notice i={99} pinColor="var(--sage)" className="mb-8 p-4" style={{ transform: "rotate(-0.3deg)" }}>
               <p className="flex items-center gap-2 text-sm font-bold" style={{ color: "var(--ink)" }}><Building2 size={15} style={{ color: "var(--sage)" }} /> Market view &middot; {persona === "student" ? "student" : "professional"} listings in {selectedCity}</p>
-              <p className="text-xs mt-1" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>See what other owners are charging for {persona === "student" ? "students" : "working professionals"} before you price your own place. Manage your listings under "My properties".</p>
+              <p className="text-xs mt-1" style={{ color: "var(--muted)" }}>See what other owners are charging for {persona === "student" ? "students" : "working professionals"} before you price your own place. Manage your listings under "My properties".</p>
             </Notice>
           ) : (
           <Notice i={99} pinColor="var(--marigold)" className="mb-8 p-4" style={{ transform: "rotate(-0.3deg)" }}>
@@ -1324,31 +1325,31 @@ export default function BaseraApp() {
             </div>
             {aiRec.text && <p className="text-sm mt-3" style={{ color: "color-mix(in srgb, var(--ink) 80%, transparent)" }}>{aiRec.text}</p>}
             {aiRec.error && <p className="text-sm mt-3" style={{ color: "var(--stamp)" }}>Couldn't reach the AI just now — try again in a moment.</p>}
-            {!aiRec.text && !aiRec.loading && !aiRec.error && <p className="text-xs mt-1" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>Uses your budget of ₹{profile.budget.toLocaleString("en-IN")} and preference for {profile.area}, set on the roommate tab.</p>}
+            {!aiRec.text && !aiRec.loading && !aiRec.error && <p className="text-xs mt-1" style={{ color: "var(--muted)" }}>Uses your budget of ₹{profile.budget.toLocaleString("en-IN")} and preference for {profile.area}, set on the roommate tab.</p>}
           </Notice>
           )}
 
           <div className="flex items-end justify-between flex-wrap gap-2 mb-5">
             <h2 style={{ ...HEAD, fontSize: 30, color: "var(--ink)", lineHeight: 1 }}>Curated listings</h2>
-            <span className="text-xs font-mono" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>{filteredProps.length} {filteredProps.length === 1 ? "space" : "spaces"} available in {selectedCity}</span>
+            <span className="text-xs font-mono" style={{ color: "var(--muted)" }}>{filteredProps.length} {filteredProps.length === 1 ? "space" : "spaces"} available in {selectedCity}</span>
           </div>
 
           {filteredProps.length === 0 ? (
             <div className="text-center py-16" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 25%, transparent)" }}>
               <Search className="mx-auto mb-3" size={28} style={{ color: "var(--ink)", opacity: 0.4 }} />
               <p style={{ ...HEAD, fontSize: 22, color: "var(--ink)" }}>No rooms match yet</p>
-              <p className="text-sm mt-1" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>Try widening your rent range or clearing a filter.</p>
+              <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>Try widening your rent range or clearing a filter.</p>
             </div>
           ) : (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
               {filteredProps.map((p, i) => {
                 const rating = avgRating(p.reviews);
                 return (
-                  <Notice key={p.id} i={i} onClick={() => openListing(p)} aria-label={`${p.title}, ₹${p.rent} per month. Open details`} className="text-left flex flex-col">
-                    {p.premium && <Stamp color="var(--marigold)" rotate={7} style={{ position: "absolute", top: -10, right: -6, background: "var(--paper)" }}><Award size={10} /> Featured</Stamp>}
+                  <Notice key={p.id} i={i} onClick={() => openListing(p)} aria-label={`${p.title}${p.premium ? ", Featured listing" : ""}, ₹${p.rent} per month. Open details`} className="text-left flex flex-col" style={p.premium ? { border: "2px solid var(--marigold)", boxShadow: "0 0 0 3px var(--hover-glow), 0 10px 18px -12px color-mix(in srgb, var(--ink) 35%, transparent)" } : undefined}>
                     {downloadedSummaries[p.id] && <span className="absolute top-2 right-2 z-10"><FileText size={14} style={{ color: "var(--sage)" }} /></span>}
                     <div className="relative h-28 flex items-center justify-center overflow-hidden" style={{ background: "var(--panel)", borderRadius: "5px 5px 0 0" }}>
                       <Home size={30} style={{ color: "var(--marigold)" }} aria-hidden="true" />
+                      {p.premium && <span className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono font-bold uppercase tracking-wide shadow-md" style={{ background: "var(--marigold)", color: "var(--ink)", border: "1px solid var(--ink)", borderRadius: 999 }}><Award size={13} aria-hidden="true" /> Featured</span>}
                       {!isOwner && <button type="button" onClick={(e) => { e.stopPropagation(); toggleFavorite(p.id); }} aria-pressed={favorites.includes(p.id)} aria-label={favorites.includes(p.id) ? `Remove ${p.title} from saved` : `Save ${p.title}`} className="icon-hover-btn absolute top-3 right-3 p-2 z-20" style={{ background: "rgba(0,0,0,0.45)", color: "#fff", backdropFilter: "blur(6px)" }}>
                         <Heart size={15} fill={favorites.includes(p.id) ? "var(--marigold)" : "none"} style={{ color: favorites.includes(p.id) ? "var(--marigold)" : "currentColor" }} />
                       </button>}
@@ -1357,14 +1358,14 @@ export default function BaseraApp() {
                     <div className="p-4">
                       <h3 className="card-title font-bold text-[15px] leading-snug" style={{ color: "var(--ink)" }}>{p.title}</h3>
                       <div className="mt-1.5"><StatusStamp status={p.status} /></div>
-                      <p className="flex items-center gap-1 text-xs mt-2" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}><MapPin size={12} /> {p.area}, {p.city} &middot; {Number(p.displayDist ?? p.dist).toFixed(1)} km {nearbyActive && userGeo ? "from you" : distLabel}</p>
+                      <p className="flex items-center gap-1 text-xs mt-2" style={{ color: "var(--muted)" }}><MapPin size={12} /> {p.area}, {p.city} &middot; {Number(p.displayDist ?? p.dist).toFixed(1)} km {nearbyActive && userGeo ? "from you" : distLabel}</p>
                       {normalizeAc(p.ac) && <span className="text-[10px] font-mono font-bold uppercase mr-2 px-1.5 py-0.5" style={{ background: "var(--kraft)", color: "var(--ink)" }}>{normalizeAc(p.ac)}</span>}
                       {(p.bhk && p.bhk !== "Not specified") && <span className="text-[11px] font-mono font-bold mr-2" style={{ color: "var(--sage)" }}>{p.bhk}</span>}
-                      {formatAreaSqft(p.dimensionValue) && <span className="text-[11px] font-mono" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>{formatAreaSqft(p.dimensionValue)}</span>}
-                      {(p.tenantFor && p.tenantFor !== "any") && <span className="text-[10px] font-mono uppercase mt-1 inline-block" style={{ color: "color-mix(in srgb, var(--ink) 45%, transparent)" }}>For {(Array.isArray(p.tenantFor) ? p.tenantFor : [p.tenantFor]).map((audience) => audience === "professionals" ? "Working professionals" : audience === "students" ? "Students" : audience).join(" + ")}</span>}
+                      {formatAreaSqft(p.dimensionValue) && <span className="text-[11px] font-mono" style={{ color: "var(--muted)" }}>{formatAreaSqft(p.dimensionValue)}</span>}
+                      {(p.tenantFor && p.tenantFor !== "any") && <span className="text-[10px] font-mono uppercase mt-1 inline-block" style={{ color: "var(--muted)" }}>For {(Array.isArray(p.tenantFor) ? p.tenantFor : [p.tenantFor]).map((audience) => audience === "professionals" ? "Working professionals" : audience === "students" ? "Students" : audience).join(" + ")}</span>}
                       <div className="flex items-center justify-between mt-3">
-                        <span className="font-mono text-lg font-bold" style={{ color: "var(--ink)" }}>₹{p.rent.toLocaleString("en-IN")}<span className="text-xs font-normal" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>/mo</span></span>
-                        {rating ? <span className="flex items-center gap-1 text-xs"><Star size={12} fill="var(--marigold)" style={{ color: "var(--marigold)" }} /> {rating} <span style={{ color: "color-mix(in srgb, var(--ink) 40%, transparent)" }}>({p.reviews.length})</span></span> : <span className="text-xs" style={{ color: "color-mix(in srgb, var(--ink) 40%, transparent)" }}>No reviews</span>}
+                        <span className="font-mono text-lg font-bold" style={{ color: "var(--ink)" }}>₹{p.rent.toLocaleString("en-IN")}<span className="text-xs font-normal" style={{ color: "var(--muted)" }}>/mo</span></span>
+                        {rating ? <span className="flex items-center gap-1 text-xs"><Star size={12} fill="var(--marigold)" style={{ color: "var(--marigold)" }} /> {rating} <span style={{ color: "var(--muted)" }}>({p.reviews.length})</span></span> : <span className="text-xs" style={{ color: "var(--muted)" }}>No reviews</span>}
                       </div>
                       <div className="flex flex-wrap gap-1.5 mt-3">
                         <span className="text-[11px] px-2 py-0.5" style={{ background: "var(--kraft)" }}>{p.type}</span>
@@ -1373,7 +1374,7 @@ export default function BaseraApp() {
                         {p.wifi && <span className="text-[11px] px-2 py-0.5 flex items-center gap-1" style={{ background: "var(--kraft)" }}><Wifi size={10} /> Wifi</span>}
                       </div>
                       <div className="flex items-center justify-between mt-4 pt-3" style={{ borderTop: "1px solid color-mix(in srgb, var(--ink) 10%, transparent)" }}>
-                        <span className="text-[11px] font-mono" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>{p.reviews.length ? `${p.reviews.length} review${p.reviews.length === 1 ? "" : "s"}` : "No reviews yet"}</span>
+                        <span className="text-[11px] font-mono" style={{ color: "var(--muted)" }}>{p.reviews.length ? `${p.reviews.length} review${p.reviews.length === 1 ? "" : "s"}` : "No reviews yet"}</span>
                         <span className="inline-flex items-center gap-1 text-xs font-mono font-bold uppercase tracking-wider px-3 py-1.5" style={{ background: "var(--marigold)", color: "#1E2A38", borderRadius: 4 }}>View details <ArrowRight size={12} /></span>
                       </div>
                     </div>
@@ -1391,11 +1392,11 @@ export default function BaseraApp() {
           <SectionTitle sub={`We'll match you against ${persona === "student" ? "students" : "professionals"} looking for a flatmate in ${selectedCity}.`}>Tell us how you live</SectionTitle>
           <div className="space-y-4 p-5" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>
             <div>
-              <label className="text-xs font-mono uppercase tracking-wide" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>Preferred area</label>
+              <label className="text-xs font-mono uppercase tracking-wide" style={{ color: "var(--muted)" }}>Preferred area</label>
               <select value={profile.area} onChange={(e) => setProfile((p) => ({ ...p, area: e.target.value }))} className={field} style={fieldStyle}>{cityAreas.map((a) => <option key={a} value={a}>{a}</option>)}</select>
             </div>
             <div>
-              <label className="text-xs font-mono uppercase tracking-wide" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>Monthly budget: <span className="font-mono font-bold">₹{profile.budget.toLocaleString("en-IN")}</span></label>
+              <label className="text-xs font-mono uppercase tracking-wide" style={{ color: "var(--muted)" }}>Monthly budget: <span className="font-mono font-bold">₹{profile.budget.toLocaleString("en-IN")}</span></label>
               <input type="range" min="5000" max="22000" step="500" value={profile.budget} onChange={(e) => setProfile((p) => ({ ...p, budget: +e.target.value }))} className="w-full mt-2" />
             </div>
             <div className="grid grid-cols-2 gap-4">
@@ -1408,7 +1409,7 @@ export default function BaseraApp() {
                 { key: "study", label: studyLabel, opts: studyOpts },
               ].map(({ key, label, opts }) => (
                 <div key={key}>
-                  <label className="text-xs font-mono uppercase tracking-wide" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>{label}</label>
+                  <label className="text-xs font-mono uppercase tracking-wide" style={{ color: "var(--muted)" }}>{label}</label>
                   <select value={profile[key]} onChange={(e) => setProfile((p) => ({ ...p, [key]: e.target.value }))} className={field} style={fieldStyle}>{opts.map((o) => <option key={o} value={o}>{o}</option>)}</select>
                 </div>
               ))}
@@ -1416,7 +1417,7 @@ export default function BaseraApp() {
             <div>
               <label className="text-xs font-mono uppercase tracking-wide">Contact number for accepted matches</label>
               <input type="tel" placeholder="+919876543210" value={profile.contactPhone} onChange={(e) => setProfile((p) => ({ ...p, contactPhone: e.target.value }))} className={field} style={fieldStyle} />
-              <p className="text-[11px] mt-1" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Only shared with another person after you both accept a match request.</p>
+              <p className="text-[11px] mt-1" style={{ color: "var(--muted)" }}>Only shared with another person after you both accept a match request.</p>
             </div>
             <div>
               <label className="text-xs font-mono uppercase tracking-wide">Short introduction (optional)</label>
@@ -1456,7 +1457,7 @@ export default function BaseraApp() {
             <div className="text-center py-14" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 25%, transparent)" }}>
               <Users className="mx-auto mb-3" size={26} style={{ color: "var(--ink)", opacity: 0.4 }} />
               <p style={{ ...HEAD, fontSize: 22 }}>No other active profiles in {selectedCity} yet</p>
-              <p className="text-sm mt-1 max-w-xs mx-auto" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>New profiles will appear when tenants in this city save their roommate preferences.</p>
+              <p className="text-sm mt-1 max-w-xs mx-auto" style={{ color: "var(--muted)" }}>New profiles will appear when tenants in this city save their roommate preferences.</p>
             </div>
           ) : (
             <div className="space-y-5">
@@ -1467,7 +1468,7 @@ export default function BaseraApp() {
                     <div className="w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0" style={{ ...HEAD, background: "var(--panel)", color: "var(--marigold)", fontSize: 18 }}>{c.name[0]}</div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <h3 className="font-bold text-[15px]" style={{ color: "var(--ink)" }}>{c.name} <span className="font-normal text-xs" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>&middot; {c.area}</span></h3>
+                        <h3 className="font-bold text-[15px]" style={{ color: "var(--ink)" }}>{c.name} <span className="font-normal text-xs" style={{ color: "var(--muted)" }}>&middot; {c.area}</span></h3>
                         <Gauge score={c.score} />
                       </div>
                       <p className="text-sm mt-1" style={{ color: "color-mix(in srgb, var(--ink) 70%, transparent)" }}>{c.bio}</p>
@@ -1516,23 +1517,23 @@ export default function BaseraApp() {
             <div>
               <p className="text-xs font-mono uppercase tracking-wide mb-2">Urgency</p>
               <div className="flex flex-wrap gap-2">{["Low", "Medium", "High"].map((level) => <button type="button" key={level} onClick={() => setLivingDraft((d) => ({ ...d, urgency: level }))} aria-pressed={livingDraft.urgency === level} className="px-3 py-1.5 text-xs font-mono uppercase" style={{ background: livingDraft.urgency === level ? "var(--ink)" : "var(--kraft)", color: livingDraft.urgency === level ? "var(--kraft)" : "var(--ink)" }}>{level}</button>)}</div>
-              <ul className="text-[11px] mt-2 space-y-1" style={{ color: "color-mix(in srgb, var(--ink) 62%, transparent)" }}><li><b>Low:</b> Can wait; no immediate impact on safety or essential use.</li><li><b>Medium:</b> Needs attention soon; some inconvenience or partial loss of use.</li><li><b>High:</b> Urgent safety issue or essential service/property use is unavailable.</li></ul>
+              <ul className="text-[11px] mt-2 space-y-1" style={{ color: "var(--muted)" }}><li><b>Low:</b> Can wait; no immediate impact on safety or essential use.</li><li><b>Medium:</b> Needs attention soon; some inconvenience or partial loss of use.</li><li><b>High:</b> Urgent safety issue or essential service/property use is unavailable.</li></ul>
             </div>
             <label className="block text-xs font-mono uppercase tracking-wide">Request details
               <textarea maxLength={3000} placeholder="Describe the issue or service you need..." value={livingDraft.description} onChange={(e) => setLivingDraft((d) => ({ ...d, description: e.target.value }))} className="w-full text-sm px-3 py-2 mt-1 h-28" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
             </label>
             {livingMessage && <p role="status" className="text-sm p-3" style={{ background: "var(--kraft)", color: livingMessage.includes("couldn't") || livingMessage.includes("Couldn't") ? "var(--stamp)" : "var(--sage)" }}>{livingMessage}</p>}
             <button type="button" onClick={submitLivingRequest} disabled={livingBusy || !livingDraft.subject.trim() || !livingDraft.description.trim()} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)" }}>{livingBusy ? "Sending request…" : "Send request"}</button>
-            <p className="text-[11px]" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>Your request is saved to your Basera account. When the service inbox is configured, it is emailed there with your email set as reply-to. Replies are handled directly by email.</p>
+            <p className="text-[11px]" style={{ color: "var(--muted)" }}>Your request is saved to your Basera account. When the service inbox is configured, it is emailed there with your email set as reply-to. Replies are handled directly by email.</p>
           </div>
           <div className="mt-8 space-y-3">
             <div className="flex items-center justify-between gap-3"><h3 style={{ ...HEAD, fontSize: 22 }}>My requests</h3><button type="button" onClick={refreshLivingRequests} className="text-xs font-mono font-bold uppercase underline">Refresh status</button></div>
-            {livingRequests.length === 0 ? <p className="text-sm" style={{ color: "color-mix(in srgb, var(--ink) 58%, transparent)" }}>Requests you send will appear here.</p> : livingRequests.map((request) => (
+            {livingRequests.length === 0 ? <p className="text-sm" style={{ color: "var(--muted)" }}>Requests you send will appear here.</p> : livingRequests.map((request) => (
               <Notice key={request.id} className="p-4">
                 <div className="flex items-center justify-between gap-2 flex-wrap"><p className="font-bold text-sm">{request.subject}</p><MaintStatusBadge status={request.status || "Received"} /></div>
                 <p className="text-xs mt-1 font-mono uppercase">{request.category} · {request.urgency} urgency · Ref {request.id.slice(0, 8)}</p>
                 <p className="text-sm mt-2" style={{ color: "color-mix(in srgb, var(--ink) 70%, transparent)" }}>{request.description}</p>
-                <p className="text-[11px] mt-2" style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>The service team updates this status from their email. Reply to their email to continue.</p>
+                <p className="text-[11px] mt-2" style={{ color: "var(--muted)" }}>The service team updates this status from their email. Reply to their email to continue.</p>
               </Notice>
             ))}
           </div>
@@ -1548,7 +1549,7 @@ export default function BaseraApp() {
               <div className="space-y-3 p-5" style={{ background: "var(--paper)", border: "1px solid color-mix(in srgb, var(--ink) 12%, transparent)" }}>
                 <input placeholder="Listing title (e.g. Cozy 2-sharing near campus)" value={newListing.title} onChange={(e) => setNewListing((l) => ({ ...l, title: e.target.value }))} className={field} style={fieldStyle} />
                 <div>
-                  <p className="text-xs font-mono uppercase tracking-wide mb-2" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>Who can apply? Select either or both</p>
+                  <p className="text-xs font-mono uppercase tracking-wide mb-2" style={{ color: "var(--muted)" }}>Who can apply? Select either or both</p>
                   <div className="flex flex-wrap gap-3 text-sm">
                     {[{ id: "students", label: "Students" }, { id: "professionals", label: "Working professionals" }].map(({ id, label }) => (
                       <label key={id} className="flex items-center gap-1.5 px-2 py-1" style={{ background: (Array.isArray(newListing.tenantFor) ? newListing.tenantFor.includes(id) : newListing.tenantFor === "any" || newListing.tenantFor === id) ? "color-mix(in srgb, var(--marigold) 18%, transparent)" : "var(--kraft)" }}>
@@ -1572,14 +1573,14 @@ export default function BaseraApp() {
                 <textarea placeholder="Anything renters should know?" value={newListing.notes} onChange={(e) => setNewListing((l) => ({ ...l, notes: e.target.value }))} className="w-full text-sm px-3 py-2 h-20" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--kraft)" }} />
 
                 <div className="pt-3" style={{ borderTop: "1px dashed color-mix(in srgb, var(--ink) 20%, transparent)" }}>
-                  <p className="text-xs font-mono uppercase tracking-wide mb-2" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>Cooling &amp; flat type &amp; dimensions</p>
+                  <p className="text-xs font-mono uppercase tracking-wide mb-2" style={{ color: "var(--muted)" }}>Cooling &amp; flat type &amp; dimensions</p>
                   <select aria-label="AC or Non-AC" value={newListing.ac} onChange={(e) => setNewListing((l) => ({ ...l, ac: normalizeAc(e.target.value) }))} className={field + " mb-3"} style={fieldStyle}><option value="">AC / Non-AC (not specified)</option>{AC_VALUES.map((v) => <option key={v} value={v}>{v}</option>)}</select>
                   <div className="grid grid-cols-3 gap-3">
                     <select value={newListing.bhk} onChange={(e) => setNewListing((l) => ({ ...l, bhk: e.target.value }))} className={field} style={fieldStyle}>{BHK_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}</select>
                     <input type="number" min={0} placeholder="Area (e.g. 1050)" value={newListing.dimensionValue} onChange={(e) => handleDimensionChange(e.target.value)} className={field} style={fieldStyle} />
                     <select value={newListing.dimensionType} onChange={(e) => setNewListing((l) => ({ ...l, dimensionType: e.target.value }))} className={field} style={fieldStyle}>{DIMENSION_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}</select>
                   </div>
-                  {newListing.dimensionValue && <p className="text-[11px] mt-1 font-mono" style={{ color: "color-mix(in srgb, var(--ink) 45%, transparent)" }}>Will show as: {formatAreaSqft(newListing.dimensionValue)} ({newListing.dimensionType})</p>}
+                  {newListing.dimensionValue && <p className="text-[11px] mt-1 font-mono" style={{ color: "var(--muted)" }}>Will show as: {formatAreaSqft(newListing.dimensionValue)} ({newListing.dimensionType})</p>}
                 </div>
 
                 <button disabled={!newListing.title || !newListing.tenantFor.length} onClick={() => { if (newListing.location) setChecklist((c) => ({ ...c, address: true })); setListStep("verify"); }} className="w-full py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-40" style={{ background: "var(--marigold)", color: "var(--ink)" }}>Continue to verification</button>
@@ -1602,7 +1603,7 @@ export default function BaseraApp() {
             <div className="text-center py-10">
               <Stamp color="var(--sage)" rotate={-8} style={{ fontSize: 13, padding: "6px 14px", borderWidth: 2 }}><CheckCircle2 size={16} /> Submitted</Stamp>
               <p className="mt-4" style={{ ...HEAD, fontSize: 24 }}>Listing submitted</p>
-              <p className="text-sm mt-1 mb-6" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}>It's live under "Not verified" in {selectedCity} until review is complete.</p>
+              <p className="text-sm mt-1 mb-6" style={{ color: "var(--muted)" }}>It's live under "Not verified" in {selectedCity} until review is complete.</p>
               <button onClick={() => { setListStep("form"); setNewListing({ title: "", area: cityAreas[0] || "Kamla Nagar", rent: 9000, type: "2-sharing", gender: "Any", tenantFor: ["students", "professionals"], food: false, wifi: false, notes: "", location: null, ac: "", bhk: "Not specified", dimensionValue: "", dimensionType: "Carpet Area" }); setChecklist({ id: false, ownership: false, address: false }); }} className="px-4 py-2 text-sm font-bold uppercase" style={{ background: "var(--marigold)", color: "var(--ink)" }}>List another property</button>
             </div>
           )}
@@ -1612,7 +1613,7 @@ export default function BaseraApp() {
               <div className="space-y-4">
                 {myListings.map((p, i) => (
                   <Notice key={p.id} i={i} className="p-4 flex items-center justify-between gap-3 flex-wrap">
-                    <div><p className="font-bold text-sm">{p.title} {p.premium && <Award size={13} className="inline ml-1 mb-0.5" style={{ color: "var(--marigold)" }} />} <span className="font-normal text-xs" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>&middot; {p.city}</span></p><div className="mt-1"><StatusStamp status={p.status} /></div></div>
+                    <div><p className="font-bold text-sm">{p.title} {p.premium && <Award size={13} className="inline ml-1 mb-0.5" style={{ color: "var(--marigold)" }} />} <span className="font-normal text-xs" style={{ color: "var(--muted)" }}>&middot; {p.city}</span></p><div className="mt-1"><StatusStamp status={p.status} /></div></div>
                     <div className="flex gap-2">
                       {p.status === "pending" && <button onClick={() => verifyListing(p.id)} className="text-xs font-mono font-bold uppercase px-3 py-1.5" style={{ background: "color-mix(in srgb, var(--sage) 15%, transparent)", color: "var(--sage)" }}>Admin verifies</button>}
                       {p.status === "verified" && !p.premium && <button onClick={() => boostToPremium(p.id)} className="flex items-center gap-1 text-xs font-mono font-bold uppercase px-3 py-1.5" style={{ background: "color-mix(in srgb, var(--marigold) 18%, transparent)", color: "var(--marigold)" }}><Award size={12} /> Boost — ₹{PREMIUM_FEE}</button>}
@@ -1635,15 +1636,15 @@ export default function BaseraApp() {
             </div>
             <div className="p-5">
               <div className="flex items-start justify-between gap-2"><h3 style={{ ...HEAD, fontSize: 24 }}>{selected.title}</h3><StatusStamp status={selected.status} /></div>
-              <p className="flex items-center gap-1 text-sm mt-1" style={{ color: "color-mix(in srgb, var(--ink) 60%, transparent)" }}><MapPin size={13} /> {selected.area}, {selected.city} &middot; {selected.dist} km {distLabel}</p>
+              <p className="flex items-center gap-1 text-sm mt-1" style={{ color: "var(--muted)" }}><MapPin size={13} /> {selected.area}, {selected.city} &middot; {selected.dist} km {distLabel}</p>
               {(selected.bhk && selected.bhk !== "Not specified") || formatAreaSqft(selected.dimensionValue) ? (
                 <p className="flex items-center gap-2 text-xs mt-1.5 font-mono">
                   {selected.bhk && selected.bhk !== "Not specified" && <span style={{ color: "var(--sage)" }} className="font-bold">{selected.bhk}</span>}
-                  {formatAreaSqft(selected.dimensionValue) && <span style={{ color: "color-mix(in srgb, var(--ink) 55%, transparent)" }}>{formatAreaSqft(selected.dimensionValue)}{selected.dimensionType ? ` (${selected.dimensionType})` : ""}</span>}
+                  {formatAreaSqft(selected.dimensionValue) && <span style={{ color: "var(--muted)" }}>{formatAreaSqft(selected.dimensionValue)}{selected.dimensionType ? ` (${selected.dimensionType})` : ""}</span>}
                 </p>
               ) : null}
 
-              <p className="font-mono text-2xl font-bold mt-3" style={{ color: "var(--ink)" }}>₹{selected.rent.toLocaleString("en-IN")}<span className="text-sm font-normal" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}> /month</span></p>
+              <p className="font-mono text-2xl font-bold mt-3" style={{ color: "var(--ink)" }}>₹{selected.rent.toLocaleString("en-IN")}<span className="text-sm font-normal" style={{ color: "var(--muted)" }}> /month</span></p>
               <p className="text-sm mt-3" style={{ color: "color-mix(in srgb, var(--ink) 75%, transparent)" }}>{selected.notes}</p>
               <div className="flex flex-wrap gap-2 mt-4">
                 <span className="text-xs px-2.5 py-1" style={{ background: "var(--kraft)" }}>{selected.type}</span>
@@ -1653,7 +1654,7 @@ export default function BaseraApp() {
                 {selected.wifi && <span className="text-xs px-2.5 py-1 flex items-center gap-1" style={{ background: "var(--kraft)" }}><Wifi size={12} /> Wifi</span>}
               </div>
               {isOwner ? (
-                <p className="mt-5 text-xs font-mono p-3" style={{ background: "var(--kraft)", border: "1px dashed color-mix(in srgb, var(--ink) 25%, transparent)", borderRadius: 4, color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>OWNER VIEW — tenants see the reserve &amp; review options here.</p>
+                <p className="mt-5 text-xs font-mono p-3" style={{ background: "var(--kraft)", border: "1px dashed color-mix(in srgb, var(--ink) 25%, transparent)", borderRadius: 4, color: "var(--muted)" }}>OWNER VIEW — tenants see the reserve &amp; review options here.</p>
               ) : (<>
               <button onClick={() => reserveRoom(selected)} disabled={reserved[selected.id]} className="w-full mt-5 py-2.5 text-sm font-bold uppercase tracking-wide disabled:opacity-60" style={{ background: reserved[selected.id] ? "var(--sage)" : "var(--marigold)", color: reserved[selected.id] ? "white" : "var(--ink)" }}>{reserved[selected.id] ? "Reserved — owner notified" : `Reserve room — pay ₹${TOKEN_AMOUNT} token`}</button>
               {reservationMessage && <p role="alert" className="text-xs mt-2" style={{ color: "var(--stamp)" }}>{reservationMessage}</p>}
@@ -1663,24 +1664,24 @@ export default function BaseraApp() {
 
               <div className="mt-6 pt-5" style={{ borderTop: "1px dashed color-mix(in srgb, var(--ink) 20%, transparent)" }}>
                 <h4 className="flex items-center gap-1.5 font-bold text-sm mb-3"><MessageSquare size={14} /> Reviews {selected.reviews.length > 0 && `(${selected.reviews.length})`}</h4>
-                {selected.reviews.length === 0 ? <p className="text-sm" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>No reviews yet — be the first.</p> : (
+                {selected.reviews.length === 0 ? <p className="text-sm" style={{ color: "var(--muted)" }}>No reviews yet — be the first.</p> : (
                   <div className="space-y-3 max-h-40 overflow-y-auto pr-1">
                     {selected.reviews.map((r) => (
                       <div key={r.id}>
-                        <div className="flex items-center gap-2"><span className="text-sm font-medium">{r.author}</span><span className="flex">{Array.from({ length: r.rating }).map((_, i) => <Star key={i} size={11} fill="var(--marigold)" style={{ color: "var(--marigold)" }} />)}</span><span className="text-[11px] font-mono" style={{ color: "color-mix(in srgb, var(--ink) 40%, transparent)" }}>{r.date}</span></div>
+                        <div className="flex items-center gap-2"><span className="text-sm font-medium">{r.author}</span><span className="flex">{Array.from({ length: r.rating }).map((_, i) => <Star key={i} size={11} fill="var(--marigold)" style={{ color: "var(--marigold)" }} />)}</span><span className="text-[11px] font-mono" style={{ color: "var(--muted)" }}>{r.date}</span></div>
                         <p className="text-sm mt-0.5" style={{ color: "color-mix(in srgb, var(--ink) 75%, transparent)" }}>{r.text}</p>
                       </div>
                     ))}
                   </div>
                 )}
                 {!isOwner && reserved[selected.id] && <div className="mt-4 p-3" style={{ background: "var(--kraft)" }}>
-                  <p className="text-xs font-mono uppercase tracking-wide mb-2" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)" }}>Leave a review</p>
+                  <p className="text-xs font-mono uppercase tracking-wide mb-2" style={{ color: "var(--muted)" }}>Leave a review</p>
                   <StarPicker value={reviewDraft.rating} onChange={(n) => setReviewDraft((d) => ({ ...d, rating: n }))} />
                   <textarea placeholder="How was the room?" value={reviewDraft.text} onChange={(e) => setReviewDraft((d) => ({ ...d, text: e.target.value }))} className="w-full text-sm px-3 py-2 mt-2 h-16" style={{ border: "1px dashed color-mix(in srgb, var(--ink) 30%, transparent)", background: "var(--paper)" }} />
                   {reviewMessage && <p role="alert" className="text-xs mt-2" style={{ color: "var(--stamp)" }}>{reviewMessage}</p>}
                   <button onClick={submitReview} disabled={!reviewDraft.rating} className="mt-2 px-4 py-1.5 text-xs font-bold uppercase disabled:opacity-40" style={{ background: "var(--panel)", color: "var(--panel-text)" }}>Post review</button>
                 </div>}
-                {!isOwner && !reserved[selected.id] && <p className="mt-4 text-xs p-3" style={{ background: "var(--kraft)", color: "color-mix(in srgb, var(--ink) 65%, transparent)" }}>Reserve this room before leaving a review. A completed stay is not required.</p>}
+                {!isOwner && !reserved[selected.id] && <p className="mt-4 text-xs p-3" style={{ background: "var(--kraft)", color: "var(--muted)" }}>Reserve this room before leaving a review. A completed stay is not required.</p>}
               </div>
             </div>
           </div>
@@ -1691,7 +1692,7 @@ export default function BaseraApp() {
       <AgreementModal property={agreementFor} studentName={studentName} setStudentName={setStudentName} downloaded={!!downloadedSummaries[agreementFor?.id]} onClose={() => setAgreementFor(null)} onDownloaded={() => downloadReservationSummary(String(agreementFor.id))} />
       <SiteSubscriptionModal open={subscriptionPromptOpen} onClose={() => { setSubscriptionPromptOpen(false); setListingAfterSubscription(null); }} plans={SUBSCRIPTION_PLANS.customer} subBusy={subBusy} onActivate={activateSubscription} />
 
-      <div className="basera-footer text-center py-8 mt-8 text-xs font-mono" style={{ color: "color-mix(in srgb, var(--ink) 50%, transparent)", borderTop: "1px solid color-mix(in srgb, var(--ink) 10%, transparent)" }}>
+      <div className="basera-footer text-center py-8 mt-8 text-xs font-mono" style={{ color: "var(--muted)", borderTop: "1px solid color-mix(in srgb, var(--ink) 10%, transparent)" }}>
         BASERA &middot; NATIONAL ROLLOUT &middot; ROOMS, ROOMMATES, LIVING &amp; MORE
       </div>
     </div>
